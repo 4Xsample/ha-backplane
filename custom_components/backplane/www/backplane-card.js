@@ -1388,9 +1388,13 @@ function buildMapGraph(hass, config) {
 
   for (const dev of [...nodes.values()]) {
     if (dev.kind !== "device") continue;
+    // a router can have several WAN-capable ports; only the ones with link carry the uplink
+    const wans = dev.ports.filter((p) => p.k === "eth" && isWanPort(p));
+    const wanUsed = wans.some((p) => p.up) ? wans.filter((p) => p.up) : wans.slice(0, 1);
     for (const p of dev.ports) {
       if (p.k !== "eth") continue;
       if (isWanPort(p)) {
+        if (!wanUsed.includes(p)) continue;
         const iid = `i:${dev.id}`;
         nodes.set(iid, { id: iid, kind: "internet", site: dev.site, name: "Internet", sub: `${panelLabel(p)} · ${speedLabel(p.spd)}`, up: true });
         addLink(dev.id, iid, p, "wan", "");
@@ -1910,8 +1914,13 @@ class BackplaneMap extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLE}${MAP_STYLE}</style><ha-card style="${esc(appearanceVars(this._config))}">${header}${tools}${body}</ha-card>`;
     this._svg = this.shadowRoot.getElementById("map");
     this._vp = this.shadowRoot.getElementById("vp");
-    if (!this._view) this._fit();
-    else this._applyView();
+    if (!this._view || this._auto) {
+      this._auto = true;
+      this._fit();
+      // the stage gets its final size only after the dashboard laid the card out
+      requestAnimationFrame(() => this._auto && this._fit());
+      setTimeout(() => this._auto && this._fit(), 400);
+    } else this._applyView();
   }
 
   _vpnLabel() {
@@ -2248,6 +2257,7 @@ class BackplaneMap extends HTMLElement {
     const my = ev.clientY - r.top;
     const k0 = this._view.k;
     const k = Math.max(0.2, Math.min(3, k0 * Math.exp(-ev.deltaY * 0.0015)));
+    this._auto = false;
     this._view = { k, x: mx - ((mx - this._view.x) * k) / k0, y: my - ((my - this._view.y) * k) / k0 };
     this._applyView();
   }
@@ -2290,6 +2300,7 @@ class BackplaneMap extends HTMLElement {
       this._redrawEdges(d.node);
     } else {
       this._svg.classList.add("panning");
+      this._auto = false;
       this._view = { k: d.view.k, x: d.view.x + dx, y: d.view.y + dy };
       this._applyView();
     }
@@ -2352,7 +2363,10 @@ class BackplaneMap extends HTMLElement {
     }
     if (act) {
       const a = act.dataset.act;
-      if (a === "fit") this._fit();
+      if (a === "fit") {
+        this._auto = true;
+        this._fit();
+      }
       else if (a === "vertical" || a === "horizontal") {
         this._orient = a;
         this._view = null;

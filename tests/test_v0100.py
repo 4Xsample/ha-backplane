@@ -140,3 +140,14 @@ def test_untrusted_text_is_escaped():
         text = r["svg"] + r["side"]
         assert "<img" not in text and "onerror=alert" not in text.replace("onerror=alert(1)&gt;", "")
         assert '"\'&' not in text
+
+
+def test_only_wan_ports_with_link_carry_the_uplink():
+    states = {"sensor.gw_backplane": dev("gw", [
+        port(4, "WAN/LAN1", u=1),
+        port(5, "WAN/LAN2", up=False),
+        port(7, "LAN8"),
+    ])}
+    r = run(states=states, config={"entities": ["sensor.gw_backplane"]})
+    wan = [e for e in r["edges"] if e["kind"] == "wan"]
+    assert len(wan) == 1 and wan[0]["down"] is False

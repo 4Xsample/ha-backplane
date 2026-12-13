@@ -1762,7 +1762,8 @@ class BackplaneMap extends HTMLElement {
       root.addEventListener("pointermove", (ev) => this._onMove(ev));
       root.addEventListener("pointerup", (ev) => this._onUp(ev));
       root.addEventListener("pointercancel", (ev) => this._onUp(ev));
-      root.addEventListener("wheel", (ev) => this._onWheel(ev), { passive: false });
+      // on the host: Chrome does not always register a wheel handler on a shadow root
+      this.addEventListener("wheel", (ev) => this._onWheel(ev), { passive: false });
     }
     this._view = null;
     this._sig = "";
@@ -2262,11 +2263,32 @@ class BackplaneMap extends HTMLElement {
     this._applyView();
   }
 
+  _pinchState() {
+    const pts = [...this._pts.values()];
+    const r = this._svg.getBoundingClientRect();
+    return {
+      dist: Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)),
+      mid: { x: (pts[0].x + pts[1].x) / 2 - r.left, y: (pts[0].y + pts[1].y) / 2 - r.top },
+    };
+  }
+
   _onDown(ev) {
     if (!this._svg || !ev.composedPath().includes(this._svg) || ev.button > 0) return;
+    (this._pts ||= new Map()).set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (this._pts.size === 2) {
+      // two fingers: pinch to zoom
+      this._drag = null;
+      this._pinch = { ...this._pinchState(), view: { ...this._view } };
+      this._auto = false;
+      this._busy = true;
+      return;
+    }
     const path = ev.composedPath();
     const nodeEl = path.find((el) => el.dataset && el.dataset.node);
+    const edgeEl = nodeEl ? null : path.find((el) => el.dataset && el.dataset.edge);
     this._drag = {
+      edge: edgeEl ? edgeEl.dataset.edge : null,
+      key: nodeEl ? nodeEl.dataset.node : null,
       id: ev.pointerId,
       node: nodeEl ? this._graph.byKey.get(nodeEl.dataset.node) : null,
       el: nodeEl || null,
@@ -2285,6 +2307,16 @@ class BackplaneMap extends HTMLElement {
   }
 
   _onMove(ev) {
+    if (this._pts && this._pts.has(ev.pointerId)) this._pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (this._pinch && this._pts.size === 2) {
+      const now = this._pinchState();
+      const v0 = this._pinch.view;
+      const k = Math.max(0.2, Math.min(3, (v0.k * now.dist) / this._pinch.dist));
+      const m0 = this._pinch.mid;
+      this._view = { k, x: now.mid.x - ((m0.x - v0.x) * k) / v0.k, y: now.mid.y - ((m0.y - v0.y) * k) / v0.k };
+      this._applyView();
+      return;
+    }
     const d = this._drag;
     if (!d || d.id !== ev.pointerId) return;
     const dx = ev.clientX - d.sx;
@@ -2307,6 +2339,18 @@ class BackplaneMap extends HTMLElement {
   }
 
   _onUp(ev) {
+    if (this._pts) this._pts.delete(ev.pointerId);
+    if (this._pinch) {
+      if (!this._pts || this._pts.size < 2) {
+        this._pinch = null;
+        this._busy = false;
+        if (this._pending) {
+          this._pending = false;
+          this._render();
+        }
+      }
+      return;
+    }
     const d = this._drag;
     if (!d || d.id !== ev.pointerId) return;
     this._drag = null;
@@ -2319,9 +2363,18 @@ class BackplaneMap extends HTMLElement {
       this._render();
       return;
     }
-    if (d.moved) {
-      this._dragged = true;
-      setTimeout(() => (this._dragged = false), 0);
+    if (!d.moved) {
+      // a tap: with pointer capture the click event no longer reaches the node, so select here
+      const pick = (type, key) => {
+        const id = this._graph.byKey.get(key);
+        this._sel = this._sel && this._sel.id === id ? null : { type, id };
+      };
+      if (d.key) pick("node", d.key);
+      else if (d.edge) pick("edge", d.edge);
+      else this._sel = null;
+      this._pending = false;
+      this._render();
+      return;
     }
     if (this._pending) {
       this._pending = false;
@@ -2385,17 +2438,6 @@ class BackplaneMap extends HTMLElement {
       } else if (a === "png" || a === "svg") this._export(a);
       return;
     }
-    if (this._dragged || !this._svg || !path.includes(this._svg)) return;
-    const node = path.find((el) => el.dataset && el.dataset.node);
-    const edge = path.find((el) => el.dataset && el.dataset.edge);
-    const pick = (type, key) => {
-      const id = this._graph.byKey.get(key);
-      this._sel = this._sel && this._sel.id === id ? null : { type, id };
-    };
-    if (node) pick("node", node.dataset.node);
-    else if (edge) pick("edge", edge.dataset.edge);
-    else this._sel = null;
-    this._render();
   }
 
   // ------------------------------------------------------------ export

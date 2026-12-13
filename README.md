@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5.svg" alt="HACS Default"></a>
-  <a href="https://github.com/mb26-dev/ha-backplane/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/.github/badge-release.svg" alt="Release v0.10.0"></a>
+  <a href="https://github.com/mb26-dev/ha-backplane/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/.github/badge-release.svg" alt="Release v0.10.1"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2025.3%2B-41BDF5" alt="Home Assistant 2025.3+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <img src="https://img.shields.io/badge/SNMP-v2c%20%7C%20v3-ffd700" alt="SNMP v2c | v3">
@@ -300,23 +300,40 @@ type: custom:backplane-map
 title: Network map
 vpn:
   label: Tailscale
+  mode: mesh                              # chain (default), mesh or star
   latency_entity: sensor.vpn_latency      # optional, any sensor in ms
 sites:
-  - name: Home
+  - name: Site A
     entities:
       - sensor.gw_01_backplane
-  - name: Office
+  - name: Site B
     entities:
-      - sensor.gw_02_backplane
       - sensor.core_sw_01_backplane
       - sensor.access_sw_01_backplane
+  - name: Site C
+    entities:
+      - sensor.gw_02_backplane
+```
+
+The VPN line ends at each site's router; a site with only switches uses the ISP router found over LLDP. With `mode: chain` the sites are connected in the order listed, `mesh` connects every site with every other one (Tailscale, WireGuard full mesh), `star` connects all sites to `hub:` (a site name, default the first site). For full control list the tunnels yourself, each with its own latency sensor:
+
+```yaml
+vpn:
+  label: Tailscale
+  links:
+    - from: Site A
+      to: Site B
+      latency_entity: sensor.ping_site_b
+    - from: Site A
+      to: Site C
+      label: WireGuard
 ```
 
 | Option | Description |
 |---|---|
 | `entities` | `sensor.*_backplane` entities (devices without a site) |
 | `sites` | list of `name` + `entities`, each drawn as its own group |
-| `vpn` | `true` or `label` / `latency_entity`: dashed line between the gateways of the sites |
+| `vpn` | `true` or `label`, `latency_entity`, `mode` (`chain`, `mesh`, `star`), `hub`, `links`: dashed lines between the gateways of the sites |
 | `title` | card title (default `Network map`, empty string hides it) |
 | `layout` | `vertical` (default, top down) or `horizontal` (left to right) |
 | `height` | height of the map area in px (default 560, 460 on phones) |

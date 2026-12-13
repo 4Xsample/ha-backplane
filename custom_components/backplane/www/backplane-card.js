@@ -2,7 +2,7 @@
  * Backplane card - live switch front panel for Home Assistant.
  * Served by the Backplane integration (custom_components/backplane).
  */
-const BP_VERSION = "0.10.0";
+const BP_VERSION = "0.10.1";
 
 const SPEED_COLORS = [
   [100000, "#f5f5f5", "100G"],
@@ -1946,40 +1946,107 @@ class BackplaneMap extends HTMLElement {
     return `${frames}<g id="edges">${vpn}${edges}</g><g id="nodes">${nodes}</g>`;
   }
 
+  // Which site gateways the VPN connects: chain (default), mesh, star or explicit links.
   _vpnEnds(lay) {
-    if (!this._config.vpn || lay.frames.length < 2) return [];
+    const v = this._config.vpn;
+    if (!v || lay.frames.length < 2) return [];
+    const opts = typeof v === "object" ? v : {};
     const pick = (f) => {
-      const devs = f.ids.map((id) => this._graph.nodes.get(id)).filter((n) => n.kind === "device");
-      const gw = devs.find((n) => n.router) || devs[0];
+      const ns = f.ids.map((id) => this._graph.nodes.get(id)).filter(Boolean);
+      const devs = ns.filter((n) => n.kind === "device");
+      const gw = devs.find((n) => n.router) || ns.find((n) => n.kind === "ext" && n.gateway) || devs[0];
       return gw ? gw.id : null;
     };
-    const ends = lay.frames.map(pick).filter(Boolean);
+    const sites = lay.frames.map((f, i) => ({ i, name: String((f.site && f.site.name) || ""), end: pick(f) })).filter((s) => s.end);
+    if (sites.length < 2) return [];
+    const byName = (name) => sites.find((s) => s.name.toLowerCase() === String(name || "").toLowerCase());
     const pairs = [];
-    for (let i = 0; i + 1 < ends.length; i += 1) pairs.push([ends[i], ends[i + 1]]);
+    const seen = new Set();
+    const add = (a, b, link) => {
+      if (!a || !b || a === b) return;
+      const key = [a.i, b.i].sort((x, y) => x - y).join("|");
+      if (seen.has(key)) return;
+      seen.add(key);
+      pairs.push({ a, b, link: link || null });
+    };
+    if (Array.isArray(opts.links) && opts.links.length) {
+      for (const l of opts.links) if (l && typeof l === "object") add(byName(l.from), byName(l.to), l);
+      return pairs;
+    }
+    const mode = String(opts.mode || "chain").toLowerCase();
+    if (mode === "mesh") {
+      for (let i = 0; i < sites.length; i += 1) for (let j = i + 1; j < sites.length; j += 1) add(sites[i], sites[j]);
+    } else if (mode === "star") {
+      const hub = byName(opts.hub) || sites[0];
+      for (const s of sites) add(hub, s);
+    } else {
+      for (let i = 0; i + 1 < sites.length; i += 1) add(sites[i], sites[i + 1]);
+    }
     return pairs;
   }
 
-  _vpnSvg(lay) {
+  _vpnLatency(entityId) {
+    const ent = typeof entityId === "string" && this._hass ? this._hass.states[entityId] : null;
+    return ent && Number.isFinite(parseFloat(ent.state)) ? ` \u00b7 ${Math.round(parseFloat(ent.state))} ms` : "";
+  }
+
+  // Geometry of every VPN line. Lines that skip sites arc higher (or further out when
+  // the sites are stacked), so their labels never sit on top of each other.
+  _vpnGeo(lay) {
     const P = lay.pos;
     const v = this._config.vpn;
-    const ent = v && typeof v === "object" && typeof v.latency_entity === "string" ? this._hass.states[v.latency_entity] : null;
-    const lat = ent && Number.isFinite(parseFloat(ent.state)) ? ` · ${Math.round(parseFloat(ent.state))} ms` : "";
+    const opts = v && typeof v === "object" ? v : {};
+    const frameTop = lay.frames.length ? Math.min(...lay.frames.map((f) => f.y)) : 0;
+    const side = lay.frames.length ? Math.max(...lay.frames.map((f) => f.x + f.w)) + 30 : 0;
     return this._vpnEnds(lay)
-      .map(([a, b]) => {
-        const p1 = P[a];
-        const p2 = P[b];
+      .filter((p) => P[p.a.end] && P[p.b.end])
+      .map(({ a, b, link }) => {
+        let p1 = P[a.end];
+        let p2 = P[b.end];
+        // sites above each other (phones, left-to-right layout): curve out to the side
+        const fa = lay.frames[a.i];
+        const fb = lay.frames[b.i];
+        const stacked = fa && fb ? fa.y + fa.h <= fb.y + 1 || fb.y + fb.h <= fa.y + 1 : Math.abs(p1.x - p2.x) < MAP_W;
+        if (stacked ? p1.y > p2.y : p1.x > p2.x) [p1, p2] = [p2, p1];
+        const span = Math.max(1, Math.abs(a.i - b.i));
+        const lift = (span - 1) * 40;
+        const ent = link && typeof link.latency_entity === "string" ? link.latency_entity : opts.latency_entity;
+        const base = link && link.label ? String(link.label) : this._vpnLabel();
+        const label = `${base}${this._vpnLatency(ent)}`;
+        if (stacked) {
+          // the curve reaches 3/4 of the way to its control points: put the outermost
+          // point (and the label) just right of the site frames
+          const x0 = (p1.x + p2.x) / 2 + MAP_W / 2;
+          const peak = side + lift * 1.6;
+          const sx = (peak - 0.25 * x0) / 0.75;
+          return {
+            d: `M${p1.x + MAP_W / 2} ${p1.y} C${sx} ${p1.y} ${sx} ${p2.y} ${p2.x + MAP_W / 2} ${p2.y}`,
+            lx: peak,
+            ly: (p1.y + p2.y) / 2,
+            label,
+            ext: { x: peak, y: (p1.y + p2.y) / 2 },
+          };
+        }
         const mx = (p1.x + p2.x) / 2;
-        const frameTop = Math.min(...lay.frames.map((f) => f.y));
-        const stacked = Math.abs(p1.x - p2.x) < MAP_W && Math.abs(p1.y - p2.y) > MAP_H;
-        const top = lay.vertical ? frameTop - 40 : Math.min(p1.y, p2.y) - 70;
-        const side = Math.max(...lay.frames.map((f) => f.x + f.w)) + 30;
-        const d = stacked
-          ? `M${p1.x + MAP_W / 2} ${p1.y} C${side} ${p1.y} ${side} ${p2.y} ${p2.x + MAP_W / 2} ${p2.y}`
-          : `M${p1.x + MAP_W / 2} ${p1.y} Q${mx} ${top} ${p2.x - MAP_W / 2} ${p2.y}`;
-        const label = `${this._vpnLabel()}${lat}`;
+        // the curve peaks halfway to its control point: aim the peak just above the
+        // site frames, lines that skip a site peak one label height higher
+        const avg = (p1.y + p2.y) / 2;
+        const ly = Math.min(lay.vertical ? frameTop - 26 : Math.min(p1.y, p2.y) - 50, avg - 40) - lift;
+        const top = 2 * ly - avg;
+        return {
+          d: `M${p1.x + MAP_W / 2} ${p1.y} Q${mx} ${top} ${p2.x - MAP_W / 2} ${p2.y}`,
+          lx: mx,
+          ly,
+          label,
+          ext: { x: mx, y: ly },
+        };
+      });
+  }
+
+  _vpnSvg(lay) {
+    return this._vpnGeo(lay)
+      .map(({ d, lx, ly, label }) => {
         const w = Math.max(80, label.length * 6.6 + 24);
-        const ly = stacked ? (p1.y + p2.y) / 2 : (p1.y + p2.y) / 2 / 2 + top / 2;
-        const lx = stacked ? (p1.x + MAP_W / 2) * 0.25 + side * 0.75 : mx;
         return `<g class="vpn" data-vpn="1"><path d="${d}" fill="none" stroke="${MAP_VPN}" stroke-width="2" stroke-dasharray="6 6" style="animation:bp-dash 1.6s linear infinite"/>
           <rect x="${lx - w / 2}" y="${ly - 11}" width="${w}" height="22" rx="11" fill="#1a1530" stroke="${MAP_VPN}"/>
           <text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="11" fill="#c5bdff">${esc(label)}</text></g>`;
@@ -2224,14 +2291,24 @@ class BackplaneMap extends HTMLElement {
       x1 = Math.max(x1, P[id].x + MAP_W / 2 + 40);
       y1 = Math.max(y1, P[id].y + MAP_H / 2 + 24);
     }
+    if (this._config && this._config.vpn) {
+      for (const g of this._vpnGeo(this._lay)) {
+        const w = Math.max(80, g.label.length * 6.6 + 24) / 2;
+        x0 = Math.min(x0, g.lx - w);
+        x1 = Math.max(x1, g.ext.x + w);
+        y0 = Math.min(y0, g.ly - 16);
+        y1 = Math.max(y1, g.ly + 16);
+      }
+    }
     return { x: x0 - 10, y: y0 - 10, w: x1 - x0 + 20, h: y1 - y0 + 20 };
   }
 
   _fit() {
     if (!this._svg) return;
-    const r = this._svg.getBoundingClientRect();
-    const W = r.width || 800;
-    const H = r.height || 500;
+    // layout size, not the on-screen rect: a CSS zoom or transform on a parent
+    // would otherwise shrink the map into one corner
+    const W = this._svg.clientWidth || this._svg.getBoundingClientRect().width || 800;
+    const H = this._svg.clientHeight || this._svg.getBoundingClientRect().height || 500;
     const b = this._bbox();
     const k = Math.max(0.15, Math.min(1.3, Math.min(W / b.w, H / b.h)));
     this._view = { k, x: (W - b.w * k) / 2 - b.x * k, y: (H - b.h * k) / 2 - b.y * k };
@@ -2245,7 +2322,9 @@ class BackplaneMap extends HTMLElement {
   _toMap(ev) {
     const r = this._svg.getBoundingClientRect();
     const v = this._view;
-    return { x: (ev.clientX - r.left - v.x) / v.k, y: (ev.clientY - r.top - v.y) / v.k };
+    // undo any CSS scale between the page and the stage
+    const s = this._svg.clientWidth ? r.width / this._svg.clientWidth || 1 : 1;
+    return { x: ((ev.clientX - r.left) / s - v.x) / v.k, y: ((ev.clientY - r.top) / s - v.y) / v.k };
   }
 
   // ------------------------------------------------------------ input
@@ -2254,8 +2333,9 @@ class BackplaneMap extends HTMLElement {
     if (!this._svg || !this._view || !ev.composedPath().includes(this._svg)) return;
     ev.preventDefault();
     const r = this._svg.getBoundingClientRect();
-    const mx = ev.clientX - r.left;
-    const my = ev.clientY - r.top;
+    const sc = this._svg.clientWidth ? r.width / this._svg.clientWidth || 1 : 1;
+    const mx = (ev.clientX - r.left) / sc;
+    const my = (ev.clientY - r.top) / sc;
     const k0 = this._view.k;
     const k = Math.max(0.2, Math.min(3, k0 * Math.exp(-ev.deltaY * 0.0015)));
     this._auto = false;

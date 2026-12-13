@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5.svg" alt="HACS Default"></a>
-  <a href="https://github.com/mb26-dev/ha-backplane/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/.github/badge-release.svg" alt="Release v0.9.9"></a>
+  <a href="https://github.com/mb26-dev/ha-backplane/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/.github/badge-release.svg" alt="Release v0.10.0"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2025.3%2B-41BDF5" alt="Home Assistant 2025.3+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
   <img src="https://img.shields.io/badge/SNMP-v2c%20%7C%20v3-ffd700" alt="SNMP v2c | v3">
@@ -17,6 +17,10 @@
 </p>
 
 ## 📸 Screenshots
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/network-map.jpg" alt="Network map: two sites, LLDP links coloured by load, a trunk, an offline switch and endpoint bubbles" width="900">
+</p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/card-desktop.jpg" alt="Switch front panel with PoE, trunk, health and port details" width="900">
@@ -34,12 +38,13 @@
   <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/qsfp-switch.jpg" alt="40G/10G spine switch with QSFP+ cages and CLI-style port names" width="900">
 </p>
 
-| Switch | Router | VLAN view | Offline |
-|---|---|---|---|
-| <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/card-phone.jpg" alt="Switch on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/router-phone.jpg" alt="OpenWrt router on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/vlan-phone.jpg" alt="VLAN view on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/offline-phone.jpg" alt="Offline device on a phone" width="200"> |
+| Network map | Switch | Router | VLAN view | Offline |
+|---|---|---|---|---|
+| <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/network-map-phone.jpg" alt="Network map on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/card-phone.jpg" alt="Switch on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/router-phone.jpg" alt="OpenWrt router on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/vlan-phone.jpg" alt="VLAN view on a phone" width="200"> | <img src="https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/images/offline-phone.jpg" alt="Offline device on a phone" width="200"> |
 
 ## Features
 
+- **Network map** - all Backplane devices in one live diagram, built automatically from LLDP and the MAC tables: tree from the internet uplink down, links coloured by load and drawn thicker for faster speeds, trunks as double lines with a badge, moving dots for live traffic, offline devices kept in place with a red dashed link, endpoints grouped per device, several sites with a VPN link between them, zoom, drag, PNG/SVG export with a "hide names" switch
 - **Front panel** - every port drawn like the real switch (odd/even rows, SFP/SFP+/QSFP cages, long interface names shortened like the CLI: `Fo 0/0`, `Te 0/24`, `Gi 1/0/1`), link LED coloured by speed (10M / 100M / 1G / 2.5G / 5G / 10G / 25G / 40G / 100G, the legend lists only the speeds in use), activity LED blinking with real traffic, utilisation bar per port
 - **PoE** - budget bar, powered ports with a bolt icon and per-port watts (HP/Aruba ProCurve)
 - **Trunks** - static and LACP trunks (ifStackTable) highlighted around their member ports
@@ -268,6 +273,59 @@ Findings and thresholds:
 | warning | PoE budget > 80 %, ≥ 10 errors per hour (incl. CRC), ≥ 3 link changes per hour, half duplex, trunk member down, CPU ≥ 80 %, port ≥ 95 % of link speed, ≥ 1000 broadcast pkt/s, ≥ 3 spanning-tree topology changes per hour, SFP receive level ≤ -20 dBm, SFP at ≥ 70 °C |
 | info | reboot within 24 h, 10 Mbit link, port ≥ 80 % of link speed, a spanning-tree topology change in the last hour |
 
+## Network map
+
+A second card draws every Backplane device as one network diagram. Nothing is placed by hand: links come from LLDP (switch to switch, router to host), the uplink from the WAN port, endpoints from the MAC tables.
+
+```yaml
+type: custom:backplane-map
+entities:
+  - sensor.gw_01_backplane
+  - sensor.core_sw_01_backplane
+  - sensor.access_sw_01_backplane
+```
+
+- **Tree layout** from the internet uplink down (or left to right). Neighbours Backplane only sees over LLDP (Proxmox hosts, access points, an ISP router) become their own nodes; an ISP router found that way gets the internet above it.
+- **Links**: colour by load (green below 30 %, yellow 30 to 70 %, red above 70 %), thickness by link speed, moving dots in the direction of the busier way, faster with more traffic. Trunks are one double line with a badge such as `Trk1 · 2×1G`.
+- **Offline**: the device stays where it was, the link turns red and dashed with a broken-chain marker and the time it has been down. A blue dot on a node means the network path to it dropped in the last 24 h while the device kept running.
+- **Endpoints**: one `+N` bubble per device for everything seen in its MAC table; tap it for the list per port.
+- **Details**: tap a node for model, health, uptime, ports and outages; tap a link for both port sides, speed, load, traffic, errors and a traffic sparkline.
+- **Zoom and drag**: scroll or pinch to zoom, drag the background to pan, drag a node to pin it (kept in this browser), **Fit** and **Reset layout** in the toolbar.
+- **Export** as PNG or SVG. **Hide names** swaps device and site names for neutral ones (gw-01, sw-01, Site A) and hides addresses, handy for sharing a screenshot.
+
+Several locations in one map, with the VPN between them:
+
+```yaml
+type: custom:backplane-map
+title: Network map
+vpn:
+  label: Tailscale
+  latency_entity: sensor.vpn_latency      # optional, any sensor in ms
+sites:
+  - name: Home
+    entities:
+      - sensor.gw_01_backplane
+  - name: Office
+    entities:
+      - sensor.gw_02_backplane
+      - sensor.core_sw_01_backplane
+      - sensor.access_sw_01_backplane
+```
+
+| Option | Description |
+|---|---|
+| `entities` | `sensor.*_backplane` entities (devices without a site) |
+| `sites` | list of `name` + `entities`, each drawn as its own group |
+| `vpn` | `true` or `label` / `latency_entity`: dashed line between the gateways of the sites |
+| `title` | card title (default `Network map`, empty string hides it) |
+| `layout` | `vertical` (default, top down) or `horizontal` (left to right) |
+| `height` | height of the map area in px (default 560, 460 on phones) |
+| `hide_names` | start with neutral names |
+| `details` | `false` hides the details panel |
+| `style`, `accent_color`, `glow`, … | the same appearance options as the switch card |
+
+On phones the sites are stacked and the details panel moves below the map.
+
 ## Card
 
 The card is bundled with the integration and loaded automatically - no extra resource needed.
@@ -402,6 +460,18 @@ uci commit snmpd && /etc/init.d/snmpd restart
 ```
 
 List the physical ports in `/etc/config/lldpd` one by one (`list interface 'lan1'` …); glob patterns are dropped by some builds.
+
+#### Surviving firmware updates (GL.iNet and other vendor firmware)
+
+Vendor firmware updates replace the whole system: `/etc/config` survives, packages installed with `opkg` or `apk` do not. After such an update `snmpd` and `lldpd` are gone and Backplane shows the router as offline. `extras/openwrt/bp-fix.sh` repairs that on its own: it reinstalls the packages if they are missing, restores `bp-ports` and `lldp-snmp`, keeps everything in `/etc/sysupgrade.conf` and starts the services. Run it once; it adds itself to `/etc/rc.local` and runs again 60 s after every boot:
+
+```
+wget -O /root/bp-fix.sh https://raw.githubusercontent.com/mb26-dev/ha-backplane/main/extras/openwrt/bp-fix.sh
+sh /root/bp-fix.sh
+cat /tmp/bp-fix.log        # after the next reboot
+```
+
+Plain OpenWrt updated with **Attended Sysupgrade** (LuCI or `owut`) rebuilds the image with your installed packages, so `snmpd` and `lldpd` stay; the script is not needed there, but does no harm.
 
 ## Support
 

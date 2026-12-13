@@ -2,7 +2,7 @@
  * Backplane card - live switch front panel for Home Assistant.
  * Served by the Backplane integration (custom_components/backplane).
  */
-const BP_VERSION = "0.9.9";
+const BP_VERSION = "0.10.0";
 
 const SPEED_COLORS = [
   [100000, "#f5f5f5", "100G"],
@@ -1249,4 +1249,1227 @@ if (!customElements.get("backplane-card")) {
     documentationURL: "https://github.com/mb26-dev/ha-backplane",
   });
   console.info(`%c BACKPLANE %c v${BP_VERSION} `, "background:#ffd700;color:#000;font-weight:700", "background:#222;color:#ffd700");
+}
+
+// ==================================================================== network map
+//
+// <backplane-map>: every Backplane device of the dashboard as one live network
+// diagram. Links come from LLDP (switch to switch, router to host), endpoints
+// from the MAC tables, the uplink from the WAN port. Nothing has to be placed by
+// hand; dragged nodes keep their position in this browser.
+
+const MAP_W = 156;
+const MAP_H = 46;
+const MAP_R = 22;
+const MAP_GAP = 38;
+const MAP_LEVEL_V = 112;
+const MAP_LEVEL_H = 236;
+const MAP_SLOT_H = MAP_H + 22;
+const MAP_PAD = 34;
+const MAP_SITE_GAP = 56;
+const MAP_DOWN = "#ff5252";
+const MAP_VPN = "#7c6cf2";
+const MAP_UNKNOWN = "#8d8d8d";
+const MAP_GATEWAY_RE = /fritz!?\s*box|router|gateway|firewall|opnsense|pfsense|openwrt|edgerouter|dream ?machine|\budm\b|\busg\b|fortigate|sophos/i;
+const MAP_DOMAIN_RE = /\.(pve|lan|local|localdomain|home|internal|intra|fritz\.box)$/i;
+
+const utilColor = (u) => (u == null ? MAP_UNKNOWN : u >= 70 ? "#ff5252" : u >= 30 ? "#ffb300" : "#69f0ae");
+const linkWidth = (mbit) =>
+  !mbit ? 2 : mbit >= 40000 ? 7 : mbit >= 10000 ? 5.5 : mbit >= 2500 ? 4.5 : mbit >= 1000 ? 3.5 : mbit >= 100 ? 2.5 : 1.8;
+const speedShort = (mbit) => (!mbit ? "?" : mbit >= 1000 ? `${+(mbit / 1000).toFixed(1)}G` : `${mbit}M`);
+const hostFromDescr = (descr) => {
+  const m = /^Linux\s+([A-Za-z0-9][\w.-]{0,62})\s/.exec(String(descr || ""));
+  return m ? m[1] : "";
+};
+const shortHost = (name) => {
+  const n = String(name || "").trim();
+  return /^\d+\.\d+\.\d+\.\d+$/.test(n) ? n : n.replace(MAP_DOMAIN_RE, "");
+};
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const finite = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+function mapDeviceName(item, state) {
+  const a = (state && state.attributes) || {};
+  const sys = a.system || {};
+  const sysName = sys.name && !/^heartofgold$/i.test(sys.name) ? sys.name : "";
+  const friendly = String(a.friendly_name || "").replace(/\s*backplane$/i, "");
+  return String(item.name || sysName || hostFromDescr(sys.descr) || friendly || item.entity);
+}
+
+function mapItems(config) {
+  const seen = new Set();
+  const out = [];
+  const add = (entry, site) => {
+    const item = typeof entry === "string" ? { entity: entry } : { ...(entry || {}) };
+    if (!item.entity || typeof item.entity !== "string" || seen.has(item.entity)) return;
+    seen.add(item.entity);
+    out.push({ ...item, site });
+  };
+  (Array.isArray(config.sites) ? config.sites : []).forEach((site, i) => {
+    for (const e of (site && Array.isArray(site.entities) ? site.entities : [])) add(e, i);
+  });
+  for (const e of Array.isArray(config.entities) ? config.entities : []) add(e, null);
+  return out;
+}
+
+// Graph of the network: devices Backplane polls, LLDP neighbours it only sees,
+// the internet uplink and one endpoint bubble per device.
+function buildMapGraph(hass, config) {
+  const items = mapItems(config);
+  const siteDefs = Array.isArray(config.sites) ? config.sites : [];
+  const sites = siteDefs.map((s, i) => ({
+    id: `s${i}`,
+    name: String((s && s.name) || `Site ${String.fromCharCode(65 + (i % 26))}`),
+  }));
+  const loose = items.some((it) => it.site == null);
+  if (loose || !sites.length) sites.push({ id: "s_", name: sites.length ? String(config.other_site || "Other") : "" });
+  const siteId = (it) => (it.site == null ? "s_" : `s${it.site}`);
+
+  const nodes = new Map();
+  const edges = new Map();
+  const alias = new Map();
+  const addAlias = (key, id) => {
+    const k = String(key || "").trim().toLowerCase();
+    if (k && !alias.has(k)) alias.set(k, id);
+    const s = shortHost(k);
+    if (s && !alias.has(s)) alias.set(s, id);
+  };
+
+  for (const item of items) {
+    const state = hass.states[item.entity];
+    const a = (state && state.attributes) || {};
+    if (state && a.backplane !== true) continue;
+    const sys = a.system || {};
+    const id = `d:${item.entity}`;
+    const ports = (a.ports || []).map(normPort);
+    const conn = a.conn || {};
+    nodes.set(id, {
+      id,
+      kind: "device",
+      entity: item.entity,
+      site: siteId(item),
+      name: mapDeviceName(item, state),
+      sub: String(item.model || sys.model || ""),
+      brand: String(item.brand || sys.manufacturer || ""),
+      host: String(sys.host || ""),
+      firmware: String(sys.firmware || ""),
+      uptime: sys.uptime,
+      up: !!state && !isOffline(state),
+      missing: !state,
+      health: a.health || null,
+      conn,
+      totals: a.totals || {},
+      ports,
+      router: ports.some((p) => p.k === "eth" && isWanPort(p)) || /router|openwrt/i.test(`${sys.model} ${sys.descr}`),
+    });
+    addAlias(item.name, id);
+    addAlias(sys.name, id);
+    addAlias(hostFromDescr(sys.descr), id);
+    addAlias(sys.host, id);
+  }
+
+  const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const addLink = (from, to, port, kind, remotePort) => {
+    const key = edgeKey(from, to);
+    let e = edges.get(key);
+    if (!e) {
+      e = { id: key, a: from, b: to, kind, sides: {}, links: [] };
+      edges.set(key, e);
+    }
+    const side = (e.sides[from] ||= { ports: [], remote: [] });
+    if (!side.ports.some((p) => p.i === port.i)) {
+      side.ports.push(port);
+      side.remote.push(remotePort || "");
+    }
+  };
+
+  for (const dev of [...nodes.values()]) {
+    if (dev.kind !== "device") continue;
+    for (const p of dev.ports) {
+      if (p.k !== "eth") continue;
+      if (isWanPort(p)) {
+        const iid = `i:${dev.id}`;
+        nodes.set(iid, { id: iid, kind: "internet", site: dev.site, name: "Internet", sub: `${panelLabel(p)} · ${speedLabel(p.spd)}`, up: true });
+        addLink(dev.id, iid, p, "wan", "");
+        continue;
+      }
+      if (!p.nb || !(p.nb.name || p.nb.ip)) continue;
+      const nbName = String(p.nb.name || "");
+      let target = alias.get(nbName.toLowerCase()) || alias.get(shortHost(nbName).toLowerCase()) || alias.get(String(p.nb.ip || "").toLowerCase());
+      if (target === dev.id) continue;
+      if (!target) {
+        target = `x:${String(p.nb.ip || nbName).toLowerCase()}`;
+        if (!nodes.has(target)) {
+          const descr = String(p.nb.descr || "");
+          nodes.set(target, {
+            id: target,
+            kind: "ext",
+            site: dev.site,
+            name: shortHost(nbName) || String(p.nb.ip || "?"),
+            sub: clip(descr.replace(/\s+\d[\d.()a-z-]*\s*$/i, "").replace(/^Debian GNU\/Linux.*$/i, "Linux host"), 30),
+            host: String(p.nb.ip || ""),
+            descr,
+            up: true,
+            gateway: MAP_GATEWAY_RE.test(`${nbName} ${descr}`),
+            isSwitch: !!p.nb.switch,
+          });
+        }
+      }
+      addLink(dev.id, target, p, "lldp", String(p.nb.port || ""));
+    }
+  }
+
+  // endpoints from the MAC tables, one bubble per device
+  for (const dev of [...nodes.values()]) {
+    if (dev.kind !== "device") continue;
+    const linked = new Set();
+    for (const e of edges.values()) if (e.sides[dev.id]) for (const p of e.sides[dev.id].ports) linked.add(p.n);
+    const lagged = new Set(dev.ports.filter((p) => p.k === "lag" && linked.has(p.n)).map((p) => p.n));
+    const rows = dev.ports.filter(
+      (p) => (p.k === "eth" ? !p.lag : p.k === "lag") && !isWanPort(p) && !(p.nb && (p.nb.name || p.nb.ip)) && !linked.has(p.n) && !lagged.has(p.n) && num(p.mac_n) > 0,
+    );
+    const count = rows.reduce((s, p) => s + num(p.mac_n), 0);
+    if (!count) continue;
+    const cid = `c:${dev.id}`;
+    const names = rows.map((p) => panelLabel(p));
+    const numeric = rows.map((p) => parseInt(p.n, 10)).filter(Number.isFinite);
+    const span = numeric.length === rows.length && numeric.length > 1 ? `${Math.min(...numeric)}–${Math.max(...numeric)}` : names.slice(0, 3).join(", ") + (names.length > 3 ? " …" : "");
+    nodes.set(cid, { id: cid, kind: "clients", site: dev.site, name: `+${count}`, count, sub: `clients on ${rows.length > 1 ? "ports" : "port"} ${span}`, rows, owner: dev.id, up: true });
+    edges.set(`${dev.id}|${cid}`, { id: `${dev.id}|${cid}`, a: dev.id, b: cid, kind: "clients", sides: {}, links: [] });
+  }
+
+  // internet above a gateway Backplane only sees as a neighbour (e.g. an ISP router)
+  for (const n of [...nodes.values()]) {
+    if (n.kind === "ext" && n.gateway) {
+      const iid = `i:${n.id}`;
+      nodes.set(iid, { id: iid, kind: "internet", site: n.site, name: "Internet", sub: "via the ISP router", up: true });
+      edges.set(edgeKey(n.id, iid), { id: edgeKey(n.id, iid), a: n.id, b: iid, kind: "uplink", sides: {}, links: [] });
+    }
+  }
+
+  // metrics per edge
+  for (const e of edges.values()) {
+    const devA = nodes.get(e.a);
+    const devB = nodes.get(e.b);
+    const all = [];
+    for (const [owner, side] of Object.entries(e.sides)) {
+      const dev = nodes.get(owner);
+      side.ports.forEach((p, i) => all.push({ owner, dev, p, remote: side.remote[i] }));
+    }
+    const first = all[0];
+    let ports = first ? e.sides[first.owner].ports : [];
+    const dev = first ? first.dev : null;
+    const lagName = ports.map((p) => p.lag).find(Boolean) || "";
+    const lagPort = lagName && dev ? dev.ports.find((p) => p.k === "lag" && p.n === lagName) : null;
+    const count = Math.max(ports.length, ...Object.values(e.sides).map((s) => s.ports.length), 0);
+    const measure = lagPort ? [lagPort] : ports;
+    e.trunk = count > 1 || !!lagPort;
+    e.lag = lagName;
+    e.count = count;
+    e.spd = lagPort ? num(lagPort.spd) : ports.reduce((s, p) => s + num(p.spd), 0);
+    e.linkSpd = ports.length ? num(ports[0].spd) : 0;
+    const us = all.map((x) => finite(x.p.u)).filter((u) => u != null);
+    e.util = us.length ? Math.max(...us) : null;
+    e.owner = first ? first.owner : null;
+    e.out = measure.reduce((s, p) => s + num(p.out), 0);
+    e.in = measure.reduce((s, p) => s + num(p.in), 0);
+    e.errors = all.reduce((s, x) => s + num(x.p.ie) + num(x.p.oe) + num(x.p.fcs), 0);
+    e.portsUp = all.length ? all.every((x) => x.p.up !== false) : true;
+    const ends = [devA, devB].filter(Boolean);
+    e.down = (!!all.length && !e.portsUp) || ends.some((n) => n.kind === "device" && !n.up);
+    e.downFor = Math.max(0, ...ends.filter((n) => n.kind === "device" && !n.up).map((n) => num(n.conn && n.conn.down_now)));
+    e.ends = {};
+    for (const [owner, side] of Object.entries(e.sides)) {
+      e.ends[owner] = { ports: side.ports.map((p) => p.n), lag: side.ports.map((p) => p.lag).find(Boolean) || "", remote: side.remote.filter(Boolean) };
+    }
+  }
+
+  // DOM keys carry no names or addresses (exports with hidden names stay anonymous)
+  const byKey = new Map();
+  [...nodes.values()].forEach((n, i) => { n.key = `n${i}`; byKey.set(n.key, n.id); });
+  [...edges.values()].forEach((e, i) => { e.key = `e${i}`; byKey.set(e.key, e.id); });
+  return { nodes, edges, sites, items, byKey };
+}
+
+// Tree layout per site: the uplink on top (or left), every network device under
+// the device it hangs off, endpoints at the end.
+function layoutMap(graph, orientation, pinned, stack = false) {
+  const vertical = orientation !== "horizontal";
+  const adj = new Map();
+  for (const n of graph.nodes.keys()) adj.set(n, []);
+  for (const e of graph.edges.values()) {
+    if (!adj.has(e.a) || !adj.has(e.b)) continue;
+    adj.get(e.a).push(e.b);
+    adj.get(e.b).push(e.a);
+  }
+  const rank = (id) => {
+    const n = graph.nodes.get(id);
+    return n.kind === "internet" ? 0 : n.kind === "device" ? (n.router ? 1 : 2) : n.kind === "ext" ? (n.gateway ? 1 : n.isSwitch ? 3 : 4) : 5;
+  };
+  const sortKids = (list) => list.sort((x, y) => rank(x) - rank(y) || graph.nodes.get(x).name.localeCompare(graph.nodes.get(y).name));
+  const pos = {};
+  const treeEdges = new Set();
+  const frames = [];
+  const slotW = (id) => (graph.nodes.get(id).kind === "clients" || graph.nodes.get(id).kind === "internet" ? MAP_R * 2 + 70 : MAP_W);
+  let cursor = 0;
+  const siteBoxes = [];
+
+  for (const site of graph.sites) {
+    const members = [...graph.nodes.values()].filter((n) => n.site === site.id).map((n) => n.id);
+    if (!members.length) continue;
+    const left = new Set(members);
+    const comps = [];
+    while (left.size) {
+      const seed = [...left].sort((x, y) => rank(x) - rank(y))[0];
+      const comp = [];
+      const q = [seed];
+      left.delete(seed);
+      while (q.length) {
+        const c = q.shift();
+        comp.push(c);
+        for (const nb of adj.get(c)) if (left.has(nb)) { left.delete(nb); q.push(nb); }
+      }
+      comps.push(comp);
+    }
+    comps.sort((x, y) => y.length - x.length);
+    let offset = 0;
+    const placed = [];
+    for (const comp of comps) {
+      const inComp = new Set(comp);
+      const root = [...comp].sort((x, y) => {
+        const dx = rank(x) - rank(y);
+        if (dx) return dx;
+        return adj.get(y).length - adj.get(x).length;
+      })[0];
+      const kids = new Map();
+      const depth = { [root]: 0 };
+      const seen = new Set([root]);
+      const q = [root];
+      while (q.length) {
+        const c = q.shift();
+        const ch = sortKids(adj.get(c).filter((n) => inComp.has(n) && !seen.has(n)));
+        ch.forEach((n) => { seen.add(n); depth[n] = depth[c] + 1; treeEdges.add(c < n ? `${c}|${n}` : `${n}|${c}`); });
+        kids.set(c, ch);
+        q.push(...ch);
+      }
+      const size = {};
+      const span = (id) => {
+        const ch = kids.get(id) || [];
+        const own = vertical ? slotW(id) : MAP_SLOT_H;
+        if (!ch.length) return (size[id] = own);
+        const sum = ch.reduce((s, c) => s + span(c), 0) + MAP_GAP * (ch.length - 1);
+        return (size[id] = Math.max(own, sum));
+      };
+      span(root);
+      const place = (id, start) => {
+        const ch = kids.get(id) || [];
+        const along = start + size[id] / 2;
+        const across = depth[id] * (vertical ? MAP_LEVEL_V : MAP_LEVEL_H);
+        pos[id] = vertical ? { x: along + offset, y: across } : { x: across, y: along + offset };
+        const total = ch.reduce((s, c) => s + size[c], 0) + MAP_GAP * Math.max(0, ch.length - 1);
+        let x = start + (size[id] - total) / 2;
+        for (const c of ch) { place(c, x); x += size[c] + MAP_GAP; }
+      };
+      place(root, 0);
+      placed.push({ comp, root });
+      offset += size[root] + MAP_GAP * 2;
+    }
+    // shift the whole site to its slot
+    const ids = placed.flatMap((p) => p.comp);
+    if (vertical && stack) {
+      // phones: sites one below the other
+      const minX = Math.min(...ids.map((id) => pos[id].x));
+      const minY = Math.min(...ids.map((id) => pos[id].y));
+      for (const id of ids) {
+        pos[id].x += MAP_PAD + MAP_W / 2 - minX;
+        pos[id].y += cursor - minY + MAP_PAD + 30;
+      }
+      cursor = Math.max(...ids.map((id) => pos[id].y)) + MAP_H / 2 + MAP_PAD + MAP_SITE_GAP + 30;
+    } else {
+      const minA = Math.min(...ids.map((id) => (vertical ? pos[id].x : pos[id].y)));
+      for (const id of ids) {
+        if (vertical) pos[id].x += cursor - minA + MAP_PAD + MAP_W / 2;
+        else pos[id].y += cursor - minA + MAP_PAD + MAP_SLOT_H / 2;
+      }
+      const maxA = Math.max(...ids.map((id) => (vertical ? pos[id].x : pos[id].y)));
+      cursor = maxA + (vertical ? MAP_W / 2 : MAP_SLOT_H / 2) + MAP_PAD + MAP_SITE_GAP;
+    }
+    siteBoxes.push({ site, ids, roots: placed.map((p) => p.root) });
+  }
+
+  for (const [id, p] of Object.entries(pinned || {})) {
+    if (pos[id] && Number.isFinite(p.x) && Number.isFinite(p.y)) pos[id] = { x: p.x, y: p.y };
+  }
+  for (const box of siteBoxes) {
+    const xs = box.ids.map((id) => pos[id].x);
+    const ys = box.ids.map((id) => pos[id].y);
+    frames.push({
+      site: box.site,
+      roots: box.roots,
+      ids: box.ids,
+      x: Math.min(...xs) - MAP_W / 2 - MAP_PAD,
+      y: Math.min(...ys) - MAP_H / 2 - MAP_PAD - 16,
+      w: Math.max(...xs) - Math.min(...xs) + MAP_W + MAP_PAD * 2,
+      h: Math.max(...ys) - Math.min(...ys) + MAP_H + MAP_PAD * 2 + 30,
+    });
+  }
+  return { pos, frames, treeEdges, vertical };
+}
+
+// Path between two nodes: a smooth S-curve along the tree direction.
+function mapPath(p1, p2, vertical) {
+  if (vertical) {
+    const dy = p2.y - p1.y;
+    if (Math.abs(dy) < 30) return `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    const s = Math.sign(dy);
+    const y1 = p1.y + s * MAP_H / 2;
+    const y2 = p2.y - s * MAP_H / 2;
+    const m = (y1 + y2) / 2;
+    return `M${p1.x.toFixed(1)} ${y1.toFixed(1)} C${p1.x.toFixed(1)} ${m.toFixed(1)} ${p2.x.toFixed(1)} ${m.toFixed(1)} ${p2.x.toFixed(1)} ${y2.toFixed(1)}`;
+  }
+  const dx = p2.x - p1.x;
+  if (Math.abs(dx) < 40) return `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  const s = Math.sign(dx);
+  const x1 = p1.x + s * MAP_W / 2;
+  const x2 = p2.x - s * MAP_W / 2;
+  const m = (x1 + x2) / 2;
+  return `M${x1.toFixed(1)} ${p1.y.toFixed(1)} C${m.toFixed(1)} ${p1.y.toFixed(1)} ${m.toFixed(1)} ${p2.y.toFixed(1)} ${x2.toFixed(1)} ${p2.y.toFixed(1)}`;
+}
+
+const MAP_STYLE = `
+  .mhdr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; align-items: flex-start; }
+  .mttl { font-size: 18px; font-weight: 700; color: var(--_bp-a); letter-spacing: .2px; }
+  .msub { font-size: 12px; opacity: .65; margin-top: 2px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; padding-bottom: 10px; border-bottom: 1px solid color-mix(in srgb, var(--_bp-a) 18%, transparent); }
+  .tb { font: inherit; font-size: 12px; cursor: pointer; padding: 5px 11px; border-radius: 8px; color: var(--primary-text-color, #eee); background: color-mix(in srgb, var(--primary-text-color, #eee) 5%, transparent); border: 1px solid color-mix(in srgb, var(--_bp-a) 22%, transparent); }
+  .tb:hover { border-color: var(--_bp-a); }
+  .tb.on { background: color-mix(in srgb, var(--_bp-a) 16%, transparent); color: var(--_bp-a); border-color: color-mix(in srgb, var(--_bp-a) 60%, transparent); font-weight: 600; }
+  .tb.right { margin-left: auto; }
+  .mbody { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
+  .mbody.narrow { grid-template-columns: minmax(0, 1fr); }
+  .stage { position: relative; border-radius: 12px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
+    background-color: color-mix(in srgb, var(--primary-text-color, #eee) 2%, transparent);
+    background-image: radial-gradient(color-mix(in srgb, var(--primary-text-color, #eee) 9%, transparent) 1px, transparent 1px); background-size: 22px 22px; }
+  .stage svg { display: block; width: 100%; height: 100%; cursor: grab; }
+  .stage svg.panning { cursor: grabbing; }
+  .node { cursor: pointer; }
+  .node.dragging { cursor: grabbing; }
+  .edge { cursor: pointer; }
+  .edge .hit { stroke: transparent; fill: none; }
+  .side { min-width: 0; font-size: 12px; }
+  .side h5 { margin: 0 0 8px; font-size: 11px; letter-spacing: .8px; text-transform: uppercase; color: var(--_bp-a); font-weight: 700; }
+  .side .big { font-size: 15px; font-weight: 600; margin-bottom: 10px; overflow-wrap: anywhere; }
+  .side .sec { margin-top: 16px; }
+  .side p { margin: 0 0 6px; line-height: 1.5; opacity: .8; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .kc { border: 1px solid color-mix(in srgb, var(--_bp-a) 16%, transparent); border-radius: 8px; padding: 6px 8px; min-width: 0; background: color-mix(in srgb, var(--primary-text-color, #eee) 3%, transparent); }
+  .kc .k { font-size: 10px; opacity: .6; }
+  .kc .v { font-family: var(--code-font-family, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mlegend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 11px; opacity: .8; }
+  .mlegend span { display: inline-flex; align-items: center; gap: 6px; }
+  .mlegend i { display: inline-block; width: 22px; height: 0; border-top: 3px solid; }
+  .clrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--_bp-a) 8%, transparent); }
+  .clrow b { color: var(--_bp-a); font-weight: 600; }
+  .clrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spk { width: 100%; height: 46px; display: block; margin-top: 6px; }
+  @keyframes bp-dash { to { stroke-dashoffset: -22; } }
+`;
+
+class BackplaneMap extends HTMLElement {
+  constructor() {
+    super();
+    this._view = null;
+    this._sel = null;
+    this._hist = {};
+    this._narrow = false;
+    this._width = 0;
+    this._busy = false;
+    this._pending = false;
+    this._anon = null;
+    this._orient = null;
+  }
+
+  static getStubConfig(hass) {
+    const found = Object.keys(hass.states).filter((id) => id.startsWith("sensor.") && hass.states[id].attributes.backplane === true);
+    return { entities: found };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entities", selector: { entity: { multiple: true, filter: { integration: "backplane", domain: "sensor" } } } },
+        { name: "title", selector: { text: {} } },
+        {
+          name: "layout",
+          selector: { select: { mode: "dropdown", options: [{ value: "vertical", label: "Tree, top down" }, { value: "horizontal", label: "Tree, left to right" }] } },
+        },
+        { name: "height", selector: { number: { min: 300, max: 1400, step: 20, mode: "box", unit_of_measurement: "px" } } },
+        { name: "hide_names", selector: { boolean: {} } },
+        { name: "details", selector: { boolean: {} } },
+        {
+          name: "appearance",
+          type: "expandable",
+          flatten: true,
+          icon: "mdi:palette",
+          schema: [
+            { name: "style", selector: { select: { mode: "dropdown", options: [{ value: "gold", label: "Gold (default)" }, { value: "theme", label: "Follow my theme" }, { value: "minimal", label: "Minimal (no frame)" }] } } },
+            { name: "glow", selector: { select: { mode: "dropdown", options: [{ value: "none", label: "None" }, { value: "soft", label: "Soft" }, { value: "normal", label: "Normal" }, { value: "strong", label: "Strong" }] } } },
+            { name: "accent_color", selector: { text: {} } },
+            { name: "background", selector: { text: {} } },
+            { name: "border_radius", selector: { number: { min: 0, max: 40, step: 1, mode: "box" } } },
+          ],
+        },
+      ],
+      computeLabel: (s) =>
+        ({
+          entities: "Backplane devices",
+          title: "Title",
+          layout: "Layout",
+          height: "Height",
+          hide_names: "Hide names (for screenshots)",
+          details: "Show the details panel",
+          appearance: "Appearance",
+          style: "Style",
+          glow: "Glow",
+          accent_color: "Accent colour",
+          background: "Card background",
+          border_radius: "Corner radius (px)",
+        })[s.name],
+      computeHelper: (s) =>
+        s.name === "entities" ? "Sites and the VPN link between them are set in YAML (sites:, vpn:), see the README." : undefined,
+    };
+  }
+
+  setConfig(config) {
+    if (!config || (!Array.isArray(config.entities) && !Array.isArray(config.sites))) {
+      throw new Error("Backplane map: set 'entities' (sensor.*_backplane) or 'sites'");
+    }
+    this._config = config;
+    this._anon = null;
+    this._orient = null;
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      const root = this.shadowRoot;
+      root.addEventListener("click", (ev) => this._onClick(ev));
+      root.addEventListener("pointerdown", (ev) => this._onDown(ev));
+      root.addEventListener("pointermove", (ev) => this._onMove(ev));
+      root.addEventListener("pointerup", (ev) => this._onUp(ev));
+      root.addEventListener("pointercancel", (ev) => this._onUp(ev));
+      root.addEventListener("wheel", (ev) => this._onWheel(ev), { passive: false });
+    }
+    this._view = null;
+    this._sig = "";
+    if (this._hass) this.hass = this._hass;
+  }
+
+  connectedCallback() {
+    if (!this._ro && window.ResizeObserver) {
+      this._ro = new ResizeObserver((entries) => {
+        const w = entries[0].contentRect.width;
+        if (!w || Math.abs(w - this._width) < 2) return;
+        this._width = w;
+        const narrow = w < 720;
+        if (narrow !== this._narrow) this._narrow = narrow;
+        this._view = null;
+        this._render();
+      });
+    }
+    if (this._ro) this._ro.observe(this);
+  }
+
+  disconnectedCallback() {
+    if (this._ro) this._ro.disconnect();
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  getGridOptions() {
+    return { columns: "full", min_columns: 6, rows: "auto" };
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    const items = mapItems(this._config);
+    const sig = items.map((it) => (hass.states[it.entity] ? hass.states[it.entity].last_updated : "x")).join("|");
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._graph = buildMapGraph(hass, this._config);
+    this._remember();
+    if (this._busy) this._pending = true;
+    else this._render();
+  }
+
+  get _orientation() {
+    return this._orient || (this._config.layout === "horizontal" ? "horizontal" : "vertical");
+  }
+
+  get _hidden() {
+    return this._anon == null ? !!this._config.hide_names : this._anon;
+  }
+
+  get _storeKey() {
+    const id = this._config.id || mapItems(this._config).map((i) => i.entity).join(",");
+    return `backplane-map:${id}:${this._orientation}${this._narrow ? ":narrow" : ""}`;
+  }
+
+  _pins() {
+    try {
+      return JSON.parse(window.localStorage.getItem(this._storeKey) || "{}") || {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  _savePins(pins) {
+    try {
+      window.localStorage.setItem(this._storeKey, JSON.stringify(pins));
+    } catch (err) {
+      // storage can be unavailable (private mode, companion app); positions then last for the session
+    }
+  }
+
+  // per-link traffic history for the details panel (this browser session, 1 h)
+  _remember() {
+    const now = Date.now();
+    for (const e of this._graph.edges.values()) {
+      if (!e.owner) continue;
+      const h = (this._hist[e.id] ||= []);
+      const last = h[h.length - 1];
+      if (last && now - last[0] < 5000) continue;
+      h.push([now, e.in, e.out]);
+      while (h.length && h[0][0] < now - 3600 * 1000) h.shift();
+    }
+  }
+
+  _label(node) {
+    if (!this._hidden) return node.name;
+    if (!this._alias) this._alias = new Map();
+    if (!this._alias.has(node.id)) {
+      const kind = node.kind === "device" ? (node.router ? "gw" : "sw") : node.kind === "ext" ? (node.gateway ? "isp-router" : node.isSwitch ? "ap" : "host") : "";
+      const n = [...this._alias.keys()].filter((k) => this._alias.get(k).startsWith(`${kind}-`)).length + 1;
+      this._alias.set(node.id, `${kind}-${String(n).padStart(2, "0")}`);
+    }
+    return node.kind === "device" || node.kind === "ext" ? this._alias.get(node.id) : node.name;
+  }
+
+  _siteName(site, i) {
+    return this._hidden ? `Site ${String.fromCharCode(65 + i)}` : site.name;
+  }
+
+  // ------------------------------------------------------------ render
+
+  _render() {
+    if (!this.shadowRoot || !this._hass || !this._graph) return;
+    const g = this._graph;
+    if (this._hidden) this._alias = null;
+    const lay = layoutMap(g, this._orientation, this._pins(), this._narrow);
+    this._lay = lay;
+    const devices = [...g.nodes.values()].filter((n) => n.kind === "device");
+    const online = devices.filter((n) => n.up).length;
+    const endpoints = [...g.nodes.values()].filter((n) => n.kind === "clients").reduce((s, n) => s + n.count, 0) + [...g.nodes.values()].filter((n) => n.kind === "ext").length;
+    const utils = [...g.edges.values()].filter((e) => e.util != null && !e.down).map((e) => e.util);
+    const hottest = utils.length ? Math.max(...utils) : null;
+    const siteCount = lay.frames.filter((f) => f.site.name).length;
+    const title = this._config.title != null ? String(this._config.title) : "Network map";
+    const height = Math.max(300, Math.min(1400, num(this._config.height) || (this._narrow ? 460 : 560)));
+    const showSide = this._config.details !== false;
+    const vertical = this._orientation !== "horizontal";
+
+    const header = `<div class="mhdr">
+      <div><div class="mttl">${esc(title)}</div>
+        <div class="msub">${siteCount > 1 ? `${siteCount} sites &middot; ` : ""}${devices.length} network ${devices.length === 1 ? "device" : "devices"} &middot; ${endpoints} endpoints &middot; auto-discovered via LLDP + MAC tables</div></div>
+      <div class="chips">
+        <span class="chip ${online < devices.length ? "bad" : ""}">Online <b>${online}/${devices.length}</b></span>
+        ${hottest != null ? `<span class="chip">Hottest link <b style="color:${utilColor(hottest)}">${esc(Math.round(hottest))} %</b></span>` : ""}
+      </div></div>`;
+    const tools = `<div class="tools">
+      <button class="tb ${vertical ? "on" : ""}" data-act="vertical">Top down</button>
+      <button class="tb ${vertical ? "" : "on"}" data-act="horizontal">Left to right</button>
+      <button class="tb" data-act="fit">Fit</button>
+      <button class="tb" data-act="reset" title="Forget dragged positions">Reset layout</button>
+      <button class="tb ${this._hidden ? "on" : ""}" data-act="names">Hide names</button>
+      <button class="tb right" data-act="png">Export PNG</button>
+      <button class="tb" data-act="svg">SVG</button>
+    </div>`;
+    const svg = `<svg id="map" xmlns="http://www.w3.org/2000/svg" font-family="var(--primary-font-family, sans-serif)"><g id="vp">${this._svgContent(lay)}</g></svg>`;
+    const legend = `<div class="mlegend">
+      <span><i style="border-color:#69f0ae"></i>load &lt; 30 %</span><span><i style="border-color:#ffb300"></i>30&ndash;70 %</span>
+      <span><i style="border-color:#ff5252"></i>&gt; 70 %</span><span><i style="border-color:${MAP_UNKNOWN};border-top-width:6px"></i>thicker = faster</span>
+      <span><i style="border-color:${MAP_DOWN};border-top-style:dashed"></i>down</span>
+      ${this._config.vpn ? `<span><i style="border-color:${MAP_VPN};border-top-style:dashed"></i>${esc(this._vpnLabel())}</span>` : ""}
+      <span>moving dots = live traffic &middot; drag nodes, scroll to zoom</span></div>`;
+    const body = `<div class="mbody ${this._narrow || !showSide ? "narrow" : ""}">
+      <div><div class="stage" style="height:${height}px">${svg}</div>${legend}</div>
+      ${showSide ? `<div class="side">${this._sidePanel()}</div>` : ""}</div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}${MAP_STYLE}</style><ha-card style="${esc(appearanceVars(this._config))}">${header}${tools}${body}</ha-card>`;
+    this._svg = this.shadowRoot.getElementById("map");
+    this._vp = this.shadowRoot.getElementById("vp");
+    if (!this._view) this._fit();
+    else this._applyView();
+  }
+
+  _vpnLabel() {
+    const v = this._config.vpn;
+    return String((v && typeof v === "object" && v.label) || "VPN");
+  }
+
+  _svgContent(lay) {
+    const g = this._graph;
+    const P = lay.pos;
+    const frames = lay.frames
+      .map((f, i) =>
+        f.site.name
+          ? `<g class="frame"><rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="16" style="fill:color-mix(in srgb, var(--_bp-a) 3%, transparent);stroke:color-mix(in srgb, var(--_bp-a) 22%, transparent)" stroke-dasharray="4 5"/>
+             <text x="${f.x + 18}" y="${f.y + 26}" font-size="12" font-weight="800" letter-spacing="1.6" style="fill:var(--_bp-a)">${esc(this._siteName(f.site, i).toUpperCase())}</text></g>`
+          : "",
+      )
+      .join("");
+    const edges = [...g.edges.values()].filter((e) => P[e.a] && P[e.b]).map((e) => this._edgeSvg(e, P, lay.vertical)).join("");
+    const vpn = this._vpnSvg(lay);
+    const nodes = [...g.nodes.values()].filter((n) => P[n.id]).map((n) => this._nodeSvg(n, P[n.id])).join("");
+    return `${frames}<g id="edges">${vpn}${edges}</g><g id="nodes">${nodes}</g>`;
+  }
+
+  _vpnEnds(lay) {
+    if (!this._config.vpn || lay.frames.length < 2) return [];
+    const pick = (f) => {
+      const devs = f.ids.map((id) => this._graph.nodes.get(id)).filter((n) => n.kind === "device");
+      const gw = devs.find((n) => n.router) || devs[0];
+      return gw ? gw.id : null;
+    };
+    const ends = lay.frames.map(pick).filter(Boolean);
+    const pairs = [];
+    for (let i = 0; i + 1 < ends.length; i += 1) pairs.push([ends[i], ends[i + 1]]);
+    return pairs;
+  }
+
+  _vpnSvg(lay) {
+    const P = lay.pos;
+    const v = this._config.vpn;
+    const ent = v && typeof v === "object" && typeof v.latency_entity === "string" ? this._hass.states[v.latency_entity] : null;
+    const lat = ent && Number.isFinite(parseFloat(ent.state)) ? ` · ${Math.round(parseFloat(ent.state))} ms` : "";
+    return this._vpnEnds(lay)
+      .map(([a, b]) => {
+        const p1 = P[a];
+        const p2 = P[b];
+        const mx = (p1.x + p2.x) / 2;
+        const frameTop = Math.min(...lay.frames.map((f) => f.y));
+        const stacked = Math.abs(p1.x - p2.x) < MAP_W && Math.abs(p1.y - p2.y) > MAP_H;
+        const top = lay.vertical ? frameTop - 40 : Math.min(p1.y, p2.y) - 70;
+        const side = Math.max(...lay.frames.map((f) => f.x + f.w)) + 30;
+        const d = stacked
+          ? `M${p1.x + MAP_W / 2} ${p1.y} C${side} ${p1.y} ${side} ${p2.y} ${p2.x + MAP_W / 2} ${p2.y}`
+          : `M${p1.x + MAP_W / 2} ${p1.y} Q${mx} ${top} ${p2.x - MAP_W / 2} ${p2.y}`;
+        const label = `${this._vpnLabel()}${lat}`;
+        const w = Math.max(80, label.length * 6.6 + 24);
+        const ly = stacked ? (p1.y + p2.y) / 2 : (p1.y + p2.y) / 2 / 2 + top / 2;
+        const lx = stacked ? (p1.x + MAP_W / 2) * 0.25 + side * 0.75 : mx;
+        return `<g class="vpn" data-vpn="1"><path d="${d}" fill="none" stroke="${MAP_VPN}" stroke-width="2" stroke-dasharray="6 6" style="animation:bp-dash 1.6s linear infinite"/>
+          <rect x="${lx - w / 2}" y="${ly - 11}" width="${w}" height="22" rx="11" fill="#1a1530" stroke="${MAP_VPN}"/>
+          <text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="11" fill="#c5bdff">${esc(label)}</text></g>`;
+      })
+      .join("");
+  }
+
+  _edgeSvg(e, P, vertical) {
+    const na = this._graph.nodes.get(e.a);
+    const nb = this._graph.nodes.get(e.b);
+    // draw from the node higher up the tree to the one below
+    const aFirst = vertical ? P[e.a].y <= P[e.b].y : P[e.a].x <= P[e.b].x;
+    const top = aFirst ? e.a : e.b;
+    const bottom = aFirst ? e.b : e.a;
+    const d = mapPath(P[top], P[bottom], vertical);
+    const selected = this._sel && this._sel.type === "edge" && this._sel.id === e.id;
+    const hit = `<path class="hit" d="${d}" stroke-width="16"/>`;
+    if (e.kind === "clients") {
+      return `<g class="edge" data-edge="${e.key}">${hit}<path d="${d}" fill="none" stroke="${MAP_UNKNOWN}" stroke-width="1.6" stroke-dasharray="2 5" opacity=".8"/></g>`;
+    }
+    if (e.kind === "uplink") {
+      return `<g class="edge" data-edge="${e.key}">${hit}<path d="${d}" fill="none" stroke="${MAP_UNKNOWN}" stroke-width="2.4" opacity=".7"/></g>`;
+    }
+    const color = e.down ? MAP_DOWN : utilColor(e.util);
+    const w = linkWidth(e.trunk ? e.linkSpd : e.spd);
+    const glow = selected ? `<path d="${d}" fill="none" stroke="#fff" stroke-width="${w + 6}" opacity=".18"/>` : "";
+    let lines;
+    if (e.down) {
+      lines = `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" stroke-dasharray="7 6"/>`;
+    } else if (e.trunk) {
+      lines = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w * 2 + 3}"/><path d="${d}" fill="none" stroke="#141414" stroke-width="${w * 2 - 3}"/>`;
+    } else {
+      lines = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`;
+    }
+    // live traffic: dots move along the busier direction, faster with more traffic
+    let dots = "";
+    const bps = Math.max(e.in, e.out);
+    if (!e.down && bps > 2000) {
+      const dur = Math.max(0.8, 4.2 - 0.38 * Math.log10(bps)).toFixed(2);
+      const ownerOnTop = e.owner === top;
+      const downward = ownerOnTop ? e.out >= e.in : e.in > e.out;
+      const kp = downward ? "0;1" : "1;0";
+      dots = [0, 0.5]
+        .map((off) => `<circle r="2.6" fill="#fff" opacity=".9"><animateMotion dur="${dur}s" begin="-${(off * dur).toFixed(2)}s" repeatCount="indefinite" keyPoints="${kp}" keyTimes="0;1" calcMode="linear" path="${d}"/></circle>`)
+        .join("");
+    }
+    // label near the upper end: port and load (or how long it is down)
+    const p1 = P[top];
+    const p2 = P[bottom];
+    const lx = vertical ? p1.x + (p2.x - p1.x) * 0.42 + (p2.x >= p1.x ? 10 : -10) : (p1.x + p2.x) / 2;
+    const ly = vertical ? p1.y + (p2.y - p1.y) * 0.55 : (p1.y + p2.y) / 2 - 9;
+    const anchor = vertical ? (p2.x >= p1.x ? "start" : "end") : "middle";
+    const topEnd = e.ends[top] || e.ends[bottom] || { ports: [] };
+    const portName = topEnd.lag || (topEnd.ports[0] ? shortPort(topEnd.ports[0]) : "");
+    const text = e.down
+      ? `${portName ? `${portName} · ` : ""}down${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}`
+      : `${portName}${e.util != null ? ` · ${e.util < 1 && e.util > 0 ? "<1" : Math.round(e.util)} %` : ""}`;
+    const label = text
+      ? `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="${e.down ? MAP_DOWN : color}" paint-order="stroke" stroke="#111" stroke-width="3" stroke-opacity=".6">${esc(text)}</text>`
+      : "";
+    let badge = "";
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    if (e.down) {
+      badge = `<g transform="translate(${mx.toFixed(1)} ${my.toFixed(1)})"><circle r="9" fill="#2a1212" stroke="${MAP_DOWN}" stroke-width="1.5"/>
+        <path d="M-4 -1 l3 -3 M1 4 l3 -3 M-2 2 l4 -4" stroke="${MAP_DOWN}" stroke-width="1.6" fill="none" stroke-linecap="round"/></g>`;
+    } else if (e.trunk) {
+      const t = `${e.lag || "LAG"} · ${e.count}×${speedShort(e.linkSpd)}`;
+      const bw = t.length * 6.2 + 18;
+      badge = `<g transform="translate(${mx.toFixed(1)} ${my.toFixed(1)})"><rect x="${-bw / 2}" y="-10" width="${bw}" height="20" rx="10" fill="#1d1a10" style="stroke:color-mix(in srgb, var(--_bp-a) 70%, transparent)"/>
+        <text y="4" text-anchor="middle" font-size="10.5" font-weight="600" style="fill:var(--_bp-a)">${esc(t)}</text></g>`;
+    }
+    return `<g class="edge" data-edge="${e.key}">${hit}${glow}${lines}${dots}${label}${badge}</g>`;
+  }
+
+  _nodeSvg(n, p) {
+    const below = this._lay && !this._lay.vertical;
+    const selected = this._sel && this._sel.type === "node" && this._sel.id === n.id;
+    const name = clip(this._label(n), 20);
+    const tr = `transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})"`;
+    if (n.kind === "internet") {
+      return `<g class="node" data-node="${n.key}" ${tr}>
+        <circle r="${MAP_R}" fill="#10251c" stroke="#69f0ae" stroke-width="2"/>
+        <g stroke="#69f0ae" stroke-width="1.5" fill="none"><circle r="10"/><ellipse rx="4.5" ry="10"/><path d="M-10 0 H10"/></g>
+        <text x="${below ? 0 : MAP_R + 10}" y="${below ? MAP_R + 15 : -3}" ${below ? 'text-anchor="middle"' : ""} font-size="12" font-weight="600" fill="var(--primary-text-color, #eee)">Internet</text>
+        <text x="${below ? 0 : MAP_R + 10}" y="${below ? MAP_R + 28 : 12}" ${below ? 'text-anchor="middle"' : ""} font-size="10" opacity=".65" fill="var(--primary-text-color, #eee)">${esc(clip(n.sub, 26))}</text></g>`;
+    }
+    if (n.kind === "clients") {
+      return `<g class="node" data-node="${n.key}" ${tr}>
+        <circle r="${MAP_R}" fill="#151515" stroke="${selected ? "#fff" : MAP_UNKNOWN}" stroke-width="1.6" stroke-dasharray="3 4"/>
+        <text y="5" text-anchor="middle" font-size="14" font-weight="700" fill="var(--primary-text-color, #eee)">${esc(n.name)}</text>
+        <text y="${MAP_R + 16}" text-anchor="middle" font-size="10" opacity=".6" fill="var(--primary-text-color, #eee)">${esc(clip(n.sub, 30))}</text></g>`;
+    }
+    const ext = n.kind === "ext";
+    const down = n.kind === "device" && !n.up;
+    const health = n.health && Number.isFinite(Number(n.health.score)) ? Number(n.health.score) : null;
+    const ringColor = down ? MAP_DOWN : ext ? MAP_UNKNOWN : health == null ? "#69f0ae" : GRADE_COLORS[n.health.grade] || "#69f0ae";
+    const circ = 2 * Math.PI * 8;
+    const frac = ext || health == null ? 1 : Math.max(0.04, health / 100);
+    const sub = down
+      ? `last seen ${n.conn && n.conn.last_seen ? fmtAgo(Date.now() / 1000 - n.conn.last_seen) : "?"} ago`
+      : ext
+        ? n.sub || (n.host && !this._hidden ? n.host : "LLDP neighbour")
+        : n.sub || n.brand;
+    const stroke = selected ? "#fff" : down ? MAP_DOWN : ext ? "color-mix(in srgb, var(--primary-text-color, #eee) 30%, transparent)" : "color-mix(in srgb, var(--_bp-a) 85%, transparent)";
+    const glow = !ext && !down ? "filter:drop-shadow(0 0 6px color-mix(in srgb, var(--_bp-a) 45%, transparent))" : "";
+    const drops = !down && n.conn && num(n.conn.path_drops_24h) > 0 ? `<circle cx="${MAP_W / 2 - 9}" cy="${-MAP_H / 2 + 9}" r="3.5" fill="#40c4ff"><title>${esc(`${n.conn.path_drops_24h} path drops in 24 h`)}</title></circle>` : "";
+    return `<g class="node" data-node="${n.key}" ${tr}>
+      <rect x="${-MAP_W / 2}" y="${-MAP_H / 2}" width="${MAP_W}" height="${MAP_H}" rx="10" fill="${down ? "#241313" : "#151515"}" stroke-width="${selected ? 2.4 : ext ? 1.2 : 1.8}" ${down ? 'stroke-dasharray="6 4"' : ""} style="stroke:${stroke};${glow}"/>
+      <circle cx="${-MAP_W / 2 + 18}" cy="0" r="8" fill="none" stroke="${ringColor}" stroke-opacity=".25" stroke-width="3"/>
+      <circle cx="${-MAP_W / 2 + 18}" cy="0" r="8" fill="none" stroke="${ringColor}" stroke-width="3" stroke-dasharray="${(frac * circ).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${-MAP_W / 2 + 18} 0)" stroke-linecap="round"/>
+      <text x="${-MAP_W / 2 + 34}" y="-3" font-size="12.5" font-weight="700" ${ext ? 'fill="var(--primary-text-color, #eee)"' : `style="fill:${down ? MAP_DOWN : "var(--_bp-a)"}"`}>${esc(name)}</text>
+      <text x="${-MAP_W / 2 + 34}" y="13" font-size="10" opacity=".65" fill="var(--primary-text-color, #eee)">${esc(clip(sub, 22))}</text>${drops}</g>`;
+  }
+
+  // ------------------------------------------------------------ side panel
+
+  _sidePanel() {
+    const sel = this._sel;
+    const g = this._graph;
+    if (sel && sel.type === "node" && g.nodes.has(sel.id)) return this._nodePanel(g.nodes.get(sel.id));
+    if (sel && sel.type === "edge" && g.edges.has(sel.id)) return this._edgePanel(g.edges.get(sel.id));
+    const down = [...g.nodes.values()].filter((n) => n.kind === "device" && !n.up);
+    const hot = [...g.edges.values()].filter((e) => e.util != null && !e.down).sort((x, y) => y.util - x.util).slice(0, 3);
+    const nameOf = (id) => esc(this._label(g.nodes.get(id)));
+    return `<h5>Overview</h5>
+      ${down.length ? `<div class="sec" style="margin-top:0">${down.map((n) => `<div class="clrow"><b style="color:${MAP_DOWN}">down</b><span>${esc(this._label(n))}</span><span>${esc(fmtDur(n.conn.down_now))}</span></div>`).join("")}</div>` : ""}
+      <div class="sec" style="margin-top:${down.length ? 16 : 0}px"><h5>Busiest links</h5>${
+        hot.length
+          ? hot.map((e) => `<div class="clrow" data-pick-edge="${e.key}" style="cursor:pointer"><b style="color:${utilColor(e.util)}">${esc(Math.round(e.util))} %</b><span>${nameOf(e.a)} &harr; ${nameOf(e.b)}</span><span>${esc(fmtRate(Math.max(e.in, e.out)))}</span></div>`).join("")
+          : `<p>No load data yet.</p>`
+      }</div>
+      <div class="sec"><h5>How it was found</h5><p>LLDP between switches and hosts, MAC tables for endpoints, router ports from bp-ports. Nothing placed by hand: drag a node to pin it, tap a node or link for details.</p></div>`;
+  }
+
+  _nodePanel(n) {
+    const g = this._graph;
+    const back = `<div class="close" data-act="clear" style="float:right">close &times;</div>`;
+    if (n.kind === "clients") {
+      const owner = g.nodes.get(n.owner);
+      const rows = n.rows
+        .map((p) => {
+          const names = (p.mac || []).map(macName).filter(Boolean);
+          const label = this._hidden ? "" : p.a || names.slice(0, 2).join(", ");
+          return `<div class="clrow"><b>${esc(panelLabel(p))}</b><span>${esc(label || `${p.mac_n} ${p.mac_n === 1 ? "device" : "devices"}`)}</span><span>${esc(speedLabel(p.spd))}</span></div>`;
+        })
+        .join("");
+      return `${back}<h5>Endpoints</h5><div class="big">${esc(n.count)} on ${esc(this._label(owner))}</div>${rows}`;
+    }
+    if (n.kind === "internet") {
+      return `${back}<h5>Uplink</h5><div class="big">Internet</div><p>${esc(n.sub)}</p>`;
+    }
+    if (n.kind === "ext") {
+      return `${back}<h5>LLDP neighbour</h5><div class="big">${esc(this._label(n))}</div>
+        <div class="cards">${this._kc("System", n.descr ? clip(n.descr, 40) : "-")}${this._kc("Address", this._hidden ? "hidden" : n.host || "-")}</div>
+        <p style="margin-top:10px">Seen by Backplane over LLDP, not polled itself.</p>`;
+    }
+    const c = n.conn || {};
+    const t = n.totals || {};
+    const up = n.ports.filter((p) => p.k === "eth" && p.up).length;
+    const all = n.ports.filter((p) => p.k === "eth").length;
+    const findings = (n.health && n.health.findings) || [];
+    return `${back}<h5>${n.up ? "Device" : "Device &middot; offline"}</h5><div class="big">${esc(this._label(n))}</div>
+      <div class="cards">
+        ${this._kc("Model", [n.brand, n.sub].filter(Boolean).join(" ") || "-")}
+        ${this._kc("Health", n.health ? `${n.health.score} · ${n.health.grade}` : "-")}
+        ${this._kc(n.up ? "Uptime" : "Down for", n.up ? fmtUptime(n.uptime) : fmtDur(c.down_now))}
+        ${this._kc("Ports up", `${up}/${all}`)}
+        ${this._kc("Traffic in", fmtRate(t.in))}
+        ${this._kc("Traffic out", fmtRate(t.out))}
+        ${this._kc("Outages 24 h", `${num(c.outages_24h)}`)}
+        ${this._kc("Path drops 24 h", `${num(c.path_drops_24h)}`)}
+      </div>
+      ${findings.length ? `<div class="sec"><h5>Health</h5>${findings.slice(0, 4).map((f) => `<div class="fd"><i style="background:${LEVEL_COLORS[f.level] || "#888"}"></i><span>${esc(f.msg)}</span></div>`).join("")}</div>` : ""}
+      <div class="sec"><p class="close" data-more="${esc(n.entity)}">Open entity &rarr;</p></div>`;
+  }
+
+  _edgePanel(e) {
+    const g = this._graph;
+    const a = g.nodes.get(e.a);
+    const b = g.nodes.get(e.b);
+    const back = `<div class="close" data-act="clear" style="float:right">close &times;</div>`;
+    const title = `${esc(this._label(a))} &rlarr; ${esc(this._label(b))}`;
+    if (e.kind === "clients" || e.kind === "uplink") return `${back}<h5>Link</h5><div class="big">${title}</div><p>No port data for this link.</p>`;
+    const side = (n) => {
+      const end = e.ends[n.id];
+      if (end) return `${end.lag ? `${end.lag} · ` : ""}${end.ports.map(shortPort).join(", ")}`;
+      const other = Object.values(e.ends)[0];
+      return other && other.remote.length ? other.remote.join(", ") : "-";
+    };
+    const h = this._hist[e.id] || [];
+    let spark = `<p style="margin-top:8px">collecting samples&hellip;</p>`;
+    if (h.length >= 2) {
+      const W = 260;
+      const H = 46;
+      const max = Math.max(1000, ...h.map((r) => Math.max(r[1], r[2]))) * 1.1;
+      const t0 = h[0][0];
+      const t1 = h[h.length - 1][0] || t0 + 1;
+      const sx = (t) => ((t - t0) / Math.max(1, t1 - t0)) * W;
+      const sy = (v) => H - 3 - (v / max) * (H - 8);
+      const line = (k) => h.map((r, i) => `${i ? "L" : "M"}${sx(r[0]).toFixed(1)} ${sy(r[k]).toFixed(1)}`).join(" ");
+      spark = `<svg class="spk" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${line(1)}" fill="none" stroke="${IN_COLOR}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><path d="${line(2)}" fill="none" stroke="${OUT_COLOR}" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
+    }
+    const ownerName = e.owner ? this._label(g.nodes.get(e.owner)) : "";
+    return `${back}<h5>Link${e.down ? " &middot; down" : ""}</h5><div class="big">${title}</div>
+      <div class="cards">
+        ${this._kc(`${clip(this._label(a), 14)} side`, side(a))}
+        ${this._kc(`${clip(this._label(b), 14)} side`, side(b))}
+        ${this._kc("Speed", e.trunk ? `${e.count} × ${speedLabel(e.linkSpd)}${e.lag ? " · LAG" : ""}` : speedLabel(e.spd))}
+        ${this._kc("Load", e.util != null ? `${Math.round(e.util * 10) / 10} %` : "-")}
+        ${this._kc(`In at ${clip(ownerName, 10)}`, fmtRate(e.in))}
+        ${this._kc(`Out at ${clip(ownerName, 10)}`, fmtRate(e.out))}
+        ${this._kc("Errors", `${e.errors}`)}
+        ${this._kc("State", e.down ? `down${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}` : "up")}
+      </div>
+      <div class="sec"><h5>Traffic &middot; this session</h5>${spark}</div>`;
+  }
+
+  _kc(k, v) {
+    return `<div class="kc"><div class="k">${esc(k)}</div><div class="v" title="${esc(v)}">${esc(v)}</div></div>`;
+  }
+
+  // ------------------------------------------------------------ view
+
+  _bbox() {
+    const P = this._lay.pos;
+    const ids = Object.keys(P);
+    if (!ids.length) return { x: 0, y: 0, w: 100, h: 100 };
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const f of this._lay.frames) {
+      x0 = Math.min(x0, f.x);
+      y0 = Math.min(y0, f.y);
+      x1 = Math.max(x1, f.x + f.w);
+      y1 = Math.max(y1, f.y + f.h);
+    }
+    for (const id of ids) {
+      x0 = Math.min(x0, P[id].x - MAP_W / 2);
+      y0 = Math.min(y0, P[id].y - MAP_H / 2 - 60);
+      x1 = Math.max(x1, P[id].x + MAP_W / 2 + 40);
+      y1 = Math.max(y1, P[id].y + MAP_H / 2 + 24);
+    }
+    return { x: x0 - 10, y: y0 - 10, w: x1 - x0 + 20, h: y1 - y0 + 20 };
+  }
+
+  _fit() {
+    if (!this._svg) return;
+    const r = this._svg.getBoundingClientRect();
+    const W = r.width || 800;
+    const H = r.height || 500;
+    const b = this._bbox();
+    const k = Math.max(0.15, Math.min(1.3, Math.min(W / b.w, H / b.h)));
+    this._view = { k, x: (W - b.w * k) / 2 - b.x * k, y: (H - b.h * k) / 2 - b.y * k };
+    this._applyView();
+  }
+
+  _applyView() {
+    if (this._vp && this._view) this._vp.setAttribute("transform", `translate(${this._view.x.toFixed(1)} ${this._view.y.toFixed(1)}) scale(${this._view.k.toFixed(4)})`);
+  }
+
+  _toMap(ev) {
+    const r = this._svg.getBoundingClientRect();
+    const v = this._view;
+    return { x: (ev.clientX - r.left - v.x) / v.k, y: (ev.clientY - r.top - v.y) / v.k };
+  }
+
+  // ------------------------------------------------------------ input
+
+  _onWheel(ev) {
+    if (!this._svg || !this._view || !ev.composedPath().includes(this._svg)) return;
+    ev.preventDefault();
+    const r = this._svg.getBoundingClientRect();
+    const mx = ev.clientX - r.left;
+    const my = ev.clientY - r.top;
+    const k0 = this._view.k;
+    const k = Math.max(0.2, Math.min(3, k0 * Math.exp(-ev.deltaY * 0.0015)));
+    this._view = { k, x: mx - ((mx - this._view.x) * k) / k0, y: my - ((my - this._view.y) * k) / k0 };
+    this._applyView();
+  }
+
+  _onDown(ev) {
+    if (!this._svg || !ev.composedPath().includes(this._svg) || ev.button > 0) return;
+    const path = ev.composedPath();
+    const nodeEl = path.find((el) => el.dataset && el.dataset.node);
+    this._drag = {
+      id: ev.pointerId,
+      node: nodeEl ? this._graph.byKey.get(nodeEl.dataset.node) : null,
+      el: nodeEl || null,
+      sx: ev.clientX,
+      sy: ev.clientY,
+      view: { ...this._view },
+      start: nodeEl ? { ...this._lay.pos[this._graph.byKey.get(nodeEl.dataset.node)] } : null,
+      moved: false,
+    };
+    this._busy = true;
+    try {
+      this._svg.setPointerCapture(ev.pointerId);
+    } catch (err) {
+      // capture is optional
+    }
+  }
+
+  _onMove(ev) {
+    const d = this._drag;
+    if (!d || d.id !== ev.pointerId) return;
+    const dx = ev.clientX - d.sx;
+    const dy = ev.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    d.moved = true;
+    if (d.node) {
+      const k = this._view.k;
+      const p = { x: d.start.x + dx / k, y: d.start.y + dy / k };
+      this._lay.pos[d.node] = p;
+      d.el.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+      d.el.classList.add("dragging");
+      this._redrawEdges(d.node);
+    } else {
+      this._svg.classList.add("panning");
+      this._view = { k: d.view.k, x: d.view.x + dx, y: d.view.y + dy };
+      this._applyView();
+    }
+  }
+
+  _onUp(ev) {
+    const d = this._drag;
+    if (!d || d.id !== ev.pointerId) return;
+    this._drag = null;
+    this._busy = false;
+    if (this._svg) this._svg.classList.remove("panning");
+    if (d.moved && d.node) {
+      const pins = this._pins();
+      pins[d.node] = { x: Math.round(this._lay.pos[d.node].x), y: Math.round(this._lay.pos[d.node].y) };
+      this._savePins(pins);
+      this._render();
+      return;
+    }
+    if (d.moved) {
+      this._dragged = true;
+      setTimeout(() => (this._dragged = false), 0);
+    }
+    if (this._pending) {
+      this._pending = false;
+      this._render();
+    }
+  }
+
+  _redrawEdges(nodeId) {
+    const host = this.shadowRoot.getElementById("edges");
+    if (!host) return;
+    const P = this._lay.pos;
+    for (const e of this._graph.edges.values()) {
+      if (e.a !== nodeId && e.b !== nodeId) continue;
+      const el = [...host.querySelectorAll(".edge")].find((x) => x.dataset.edge === e.key);
+      if (!el) continue;
+      const tmp = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      tmp.innerHTML = this._edgeSvg(e, P, this._lay.vertical);
+      el.replaceWith(tmp.firstElementChild);
+    }
+    for (const el of host.querySelectorAll(".vpn")) el.remove();
+    const tmp = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    tmp.innerHTML = this._vpnSvg(this._lay);
+    host.prepend(...tmp.children);
+  }
+
+  _onClick(ev) {
+    const path = ev.composedPath();
+    const act = path.find((el) => el.dataset && (el.dataset.act || el.dataset.pickEdge || el.dataset.more));
+    if (act && act.dataset.more) {
+      const event = new Event("hass-more-info", { bubbles: true, composed: true });
+      event.detail = { entityId: act.dataset.more };
+      this.dispatchEvent(event);
+      return;
+    }
+    if (act && act.dataset.pickEdge) {
+      this._sel = { type: "edge", id: this._graph.byKey.get(act.dataset.pickEdge) };
+      this._render();
+      return;
+    }
+    if (act) {
+      const a = act.dataset.act;
+      if (a === "fit") this._fit();
+      else if (a === "vertical" || a === "horizontal") {
+        this._orient = a;
+        this._view = null;
+        this._render();
+      } else if (a === "reset") {
+        this._savePins({});
+        this._view = null;
+        this._render();
+      } else if (a === "names") {
+        this._anon = !this._hidden;
+        this._alias = null;
+        this._render();
+      } else if (a === "clear") {
+        this._sel = null;
+        this._render();
+      } else if (a === "png" || a === "svg") this._export(a);
+      return;
+    }
+    if (this._dragged || !this._svg || !path.includes(this._svg)) return;
+    const node = path.find((el) => el.dataset && el.dataset.node);
+    const edge = path.find((el) => el.dataset && el.dataset.edge);
+    const pick = (type, key) => {
+      const id = this._graph.byKey.get(key);
+      this._sel = this._sel && this._sel.id === id ? null : { type, id };
+    };
+    if (node) pick("node", node.dataset.node);
+    else if (edge) pick("edge", edge.dataset.edge);
+    else this._sel = null;
+    this._render();
+  }
+
+  // ------------------------------------------------------------ export
+
+  _exportSvg() {
+    const src = this._svg;
+    const clone = src.cloneNode(true);
+    const props = ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "fill-opacity", "opacity", "font-size", "font-weight", "font-family", "letter-spacing", "filter"];
+    const a = src.querySelectorAll("*");
+    const b = clone.querySelectorAll("*");
+    a.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      const out = b[i];
+      out.removeAttribute("style");
+      for (const p of props) {
+        const v = cs.getPropertyValue(p);
+        if (v && v !== "none" || p === "fill" || p === "stroke") out.setAttribute(p, v);
+      }
+      out.removeAttribute("class");
+    });
+    clone.querySelectorAll("animateMotion").forEach((el) => el.parentNode.remove());
+    clone.querySelectorAll(".hit, [stroke-width='16']").forEach((el) => {
+      if (el.getAttribute("stroke") === "rgba(0, 0, 0, 0)") el.remove();
+    });
+    const vp = clone.querySelector("#vp");
+    vp.removeAttribute("transform");
+    const box = this._bbox();
+    const card = this.shadowRoot.querySelector("ha-card");
+    let bg = card ? getComputedStyle(card).backgroundColor : "";
+    if (!bg || /rgba\([^)]*,\s*0(\.\d+)?\)$/.test(bg) || bg === "transparent") bg = "#111111";
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rect.setAttribute("x", box.x);
+    rect.setAttribute("y", box.y);
+    rect.setAttribute("width", box.w);
+    rect.setAttribute("height", box.h);
+    rect.setAttribute("fill", bg);
+    clone.insertBefore(rect, clone.firstChild);
+    clone.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
+    clone.setAttribute("width", Math.round(box.w));
+    clone.setAttribute("height", Math.round(box.h));
+    clone.setAttribute("font-family", getComputedStyle(this._svg).fontFamily || "sans-serif");
+    return { text: new XMLSerializer().serializeToString(clone), box };
+  }
+
+  _export(kind) {
+    if (!this._svg) return;
+    const { text, box } = this._exportSvg();
+    const name = `network-map${this._hidden ? "-anonymous" : ""}`;
+    const save = (blob, ext) => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${name}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    };
+    const blob = new Blob([text], { type: "image/svg+xml" });
+    if (kind === "svg") {
+      save(blob, "svg");
+      return;
+    }
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(box.w * scale);
+      canvas.height = Math.round(box.h * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0, box.w, box.h);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((png) => png && save(png, "png"), "image/png");
+    };
+    img.src = url;
+  }
+}
+
+if (!customElements.get("backplane-map")) {
+  customElements.define("backplane-map", BackplaneMap);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "backplane-map",
+    name: "Backplane network map",
+    description: "Live network diagram of all Backplane devices: LLDP links, load per link, trunks, endpoints and sites.",
+    preview: false,
+    documentationURL: "https://github.com/mb26-dev/ha-backplane",
+  });
 }

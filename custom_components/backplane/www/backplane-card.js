@@ -2,7 +2,7 @@
  * Backplane card - live switch front panel for Home Assistant.
  * Served by the Backplane integration (custom_components/backplane).
  */
-const BP_VERSION = "0.10.1";
+const BP_VERSION = "0.10.2";
 
 const SPEED_COLORS = [
   [100000, "#f5f5f5", "100G"],

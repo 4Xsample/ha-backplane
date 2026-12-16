@@ -787,10 +787,11 @@ class BackplaneCard extends HTMLElement {
     const cols = single ? copper.length : Math.ceil(copper.length / 2);
     const groups = Math.max(1, Math.ceil(cols / GROUP));
     const copperWidth = cols * PITCH + (groups - 1) * GROUP_GAP + wanGap;
-    const fiberCols = Math.ceil(fiber.length / 2);
+    // small one-row switches keep their SFP cages in the same row (2 rows would not fit)
+    const fiberCols = single ? fiber.length : Math.ceil(fiber.length / 2);
     const fiberX = LEFT + copperWidth + (fiber.length ? 22 : 0);
     let width = fiberX + fiberCols * PITCH + 26;
-    if (part === 1 && fiberAll) width += 22 + Math.ceil(fiberAll / 2) * PITCH;
+    if (part === 1 && fiberAll) width += 22 + (single ? fiberAll : Math.ceil(fiberAll / 2)) * PITCH;
     let height = ROW2 + PH + 30;
     if (single) {
       height = compact ? TOP + PH + 26 : item.logo ? 140 : 132;
@@ -930,8 +931,8 @@ class BackplaneCard extends HTMLElement {
       if (single && isWanPort(port)) pastWan = wanGap;
     });
     fiber.forEach((port, k) => {
-      const col = Math.floor(k / 2);
-      const bottom = k % 2 === 1;
+      const col = single ? k : Math.floor(k / 2);
+      const bottom = single ? false : k % 2 === 1;
       parts.push(place(port, fiberX + col * PITCH, bottom ? ROW2 : TOP, bottom, true));
     });
     if (fiber.length) {

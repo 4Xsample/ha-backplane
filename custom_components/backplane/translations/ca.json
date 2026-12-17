@@ -1,0 +1,191 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Afegeix un switch",
+        "description": "Backplane llegeix el dispositiu per SNMP. v2c necessita una comunitat de només lectura; v3, un usuari amb autenticació (i opcionalment privacitat).",
+        "data": {
+          "host": "Host / adreça IP",
+          "port": "Port SNMP",
+          "snmp_version": "Versió SNMP",
+          "community": "Comunitat (v2c)",
+          "v3_user": "Usuari (v3)",
+          "auth_protocol": "Protocol d'autenticació (v3)",
+          "auth_password": "Contrasenya d'autenticació (v3)",
+          "priv_protocol": "Protocol de privacitat (v3)",
+          "priv_password": "Contrasenya de privacitat (v3, buit = contrasenya d'autenticació)",
+          "name": "Nom a mostrar (opcional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Canvia la connexió",
+        "data": {
+          "host": "Host / adreça IP",
+          "port": "Port SNMP",
+          "snmp_version": "Versió SNMP",
+          "community": "Comunitat (v2c)",
+          "v3_user": "Usuari (v3)",
+          "auth_protocol": "Protocol d'autenticació (v3)",
+          "auth_password": "Contrasenya d'autenticació (v3)",
+          "priv_protocol": "Protocol de privacitat (v3)",
+          "priv_password": "Contrasenya de privacitat (v3, buit = contrasenya d'autenticació)"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Switch trobat",
+        "description": "S'ha trobat **{name}** ({host}) com a veí LLDP de {via}. Vols afegir-lo a Backplane amb les mateixes credencials SNMP?"
+      },
+      "discovery_credentials": {
+        "title": "Accés SNMP per a {name}",
+        "description": "Les credencials del switch veí no han funcionat per a {name}. Introdueix la configuració SNMP per a aquest dispositiu.",
+        "data": {
+          "host": "Host / adreça IP",
+          "port": "Port SNMP",
+          "snmp_version": "Versió SNMP",
+          "community": "Comunitat (v2c)",
+          "v3_user": "Usuari (v3)",
+          "auth_protocol": "Protocol d'autenticació (v3)",
+          "auth_password": "Contrasenya d'autenticació (v3)",
+          "priv_protocol": "Protocol de privacitat (v3)",
+          "priv_password": "Contrasenya de privacitat (v3, buit = contrasenya d'autenticació)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Sense resposta SNMP. Comprova la IP, el port, el tallafocs/ACLs i que l'SNMP estigui activat al dispositiu. Per a v2c, comprova també la comunitat.",
+      "invalid_auth": "Error d'inici de sessió SNMPv3. Comprova el nom d'usuari, el protocol d'autenticació (MD5 / SHA-1 / SHA-256), el protocol de privacitat (AES / DES) i totes dues contrasenyes: han de coincidir exactament amb el dispositiu.",
+      "required": "Obligatori",
+      "password_too_short": "Com a mínim 8 caràcters"
+    },
+    "abort": {
+      "already_configured": "Aquest switch ja està configurat.",
+      "reconfigure_successful": "Connexió actualitzada."
+    },
+    "flow_title": "{name}"
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcions de Backplane",
+        "data": {
+          "scan_interval": "Interval de consulta (segons)",
+          "port_filter": "Filtre de ports (expressió regular sobre el nom de la interfície, buit = automàtic)",
+          "port_events": "Dispara esdeveniments de port (enllaç actiu/inactiu, canvi de velocitat)",
+          "new_device_events": "Dispara un esdeveniment quan apareix un dispositiu nou en un port",
+          "suggest_neighbours": "Suggereix switches veïns trobats per LLDP (només dispositius que responen a SNMP)"
+        },
+        "description": "El mode automàtic amaga ponts (bridges), Wi-Fi, VPN i subinterfícies VLAN. Exemple de filtre per a OpenWrt: ^(wan|lan\\d+)$"
+      }
+    },
+    "error": {
+      "invalid_regex": "Expressió regular no vàlida"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "port_map": {
+        "name": "Backplane"
+      },
+      "traffic_in": {
+        "name": "Trànsit d'entrada"
+      },
+      "traffic_out": {
+        "name": "Trànsit de sortida"
+      },
+      "ports_up": {
+        "name": "Ports actius"
+      },
+      "cpu": {
+        "name": "CPU"
+      },
+      "poe_power": {
+        "name": "Potència PoE"
+      },
+      "poe_budget": {
+        "name": "Pressupost PoE"
+      },
+      "boot_time": {
+        "name": "Última arrencada"
+      },
+      "health": {
+        "name": "Salut"
+      },
+      "port_rx": {
+        "name": "Port {port} recepció"
+      },
+      "port_tx": {
+        "name": "Port {port} transmissió"
+      },
+      "port_util": {
+        "name": "Port {port} utilització"
+      },
+      "volume_today_in": {
+        "name": "Volum d'avui d'entrada"
+      },
+      "volume_today_out": {
+        "name": "Volum d'avui de sortida"
+      },
+      "sfp_temp": {
+        "name": "Port {port} temperatura SFP"
+      },
+      "sfp_tx": {
+        "name": "Port {port} potència de transmissió SFP"
+      },
+      "sfp_rx": {
+        "name": "Port {port} potència de recepció SFP"
+      }
+    },
+    "binary_sensor": {
+      "connectivity": {
+        "name": "Connectivitat"
+      },
+      "health_problem": {
+        "name": "Problema de salut"
+      },
+      "port_link": {
+        "name": "Port {port} enllaç"
+      }
+    },
+    "button": {
+      "poe_restart": {
+        "name": "Port {port} reinici PoE"
+      }
+    }
+  },
+  "services": {
+    "health_report": {
+      "name": "Informe de salut",
+      "description": "Avalua tots els dispositius Backplane i retorna un informe de salut (HTML per a correu electrònic, text pla i troballes estructurades)."
+    }
+  },
+  "selector": {
+    "snmp_version": {
+      "options": {
+        "v2c": "SNMP v2c (comunitat)",
+        "v3": "SNMP v3 (usuari + auth/priv)"
+      }
+    },
+    "auth_protocol": {
+      "options": {
+        "md5": "MD5",
+        "sha": "SHA-1",
+        "sha256": "SHA-256"
+      }
+    },
+    "priv_protocol": {
+      "options": {
+        "none": "Cap (authNoPriv)",
+        "aes": "AES-128",
+        "des": "DES"
+      }
+    }
+  },
+  "exceptions": {
+    "poe_refused": {
+      "message": "El switch ha rebutjat commutar el PoE. L'usuari o comunitat SNMP necessita permisos d'escriptura (en HP/Aruba: un usuari SNMPv3 al grup managerpriv)."
+    },
+    "poe_timeout": {
+      "message": "Sense resposta del switch en commutar el PoE."
+    }
+  }
+}

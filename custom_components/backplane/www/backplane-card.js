@@ -3,6 +3,218 @@
  * Served by the Backplane integration (custom_components/backplane).
  */
 const BP_VERSION = "0.10.2";
+const BP_URL_BASE = "/backplane_static";
+
+// Default English strings (kept in sync with www/lang/en.json).
+// Additional languages are loaded on demand from /backplane_static/lang/<code>.json.
+const I18N_EN = {
+  "common.down": "down",
+  "common.up": "up",
+  "common.on": "on",
+  "common.close": "close",
+  "common.unknown": "unknown",
+  "common.never": "never",
+  "common.hidden": "hidden",
+  "common.collecting_samples": "collecting samples...",
+  "common.ago": "{time} ago",
+  "common.port": "Port",
+  "common.site_fallback": "Site {letter}",
+  "common.other_site": "Other",
+  "grade.healthy": "healthy",
+  "grade.warning": "warning",
+  "grade.critical": "critical",
+  "card.entity_not_found": "Entity {entity} not found",
+  "card.waiting_for_data": "{name}: waiting for data",
+  "card.chip.offline": "Offline",
+  "card.chip.health": "Health",
+  "card.chip.up": "Up",
+  "card.chip.ports": "Ports",
+  "card.chip.today": "Today",
+  "card.chip.outages_24h": "Outages 24 h",
+  "card.chip.path_drops_24h": "Path drops 24 h",
+  "card.chip.path_drops_title": "The device kept running (uptime unchanged), only the network path to it dropped",
+  "card.offline.title": "OFFLINE",
+  "card.offline.no_answer": "No SNMP answer since {since} ({duration})",
+  "card.offline.last_data": "last data {last_seen}",
+  "card.offline.outages_24h": "{count} outages in 24 h ({duration})",
+  "card.offline.last_known": "The panel below shows the last known state.",
+  "card.legend.dots_tagged": "dots = tagged",
+  "card.port.no_link": "no link",
+  "card.port.disabled": "disabled",
+  "card.port.link_up": "link up",
+  "card.port.in_out": "in {in} / out {out}",
+  "card.port.poe_on": "PoE on",
+  "card.port.trunk": "trunk {lag}",
+  "card.port.tagged": "tagged {vlans}",
+  "card.box.traffic": "Traffic",
+  "card.box.poe_of": "{used} W of {budget} W",
+  "card.box.poe_device_one": "{count} powered device",
+  "card.box.poe_device_many": "{count} powered devices",
+  "card.box.pse_on": "PSE on",
+  "card.box.pse_off": "PSE off",
+  "card.box.powered_device": "powered device",
+  "card.box.health": "Health",
+  "card.box.health_all_ok": "All ports and hardware healthy",
+  "card.box.health_more": "+{count} more",
+  "card.box.stp": "Spanning tree: {count} topology changes",
+  "card.box.stp_last": "last {ago}",
+  "card.box.reachability_ok": "Reachability: no outages in 24 h",
+  "card.box.neighbours": "Neighbours & devices",
+  "card.box.no_neighbours": "No neighbours or known devices found.",
+  "card.box.top_talkers": "Top talkers",
+  "card.box.tap_for_details": "tap a port for details",
+  "card.box.no_active_ports": "No active ports.",
+  "card.detail.status": "Status",
+  "card.detail.speed": "Speed",
+  "card.detail.in": "In",
+  "card.detail.out": "Out",
+  "card.detail.transceiver": "Transceiver",
+  "card.detail.sfp_temp": "SFP temp",
+  "card.detail.optical_rx_tx": "Optical Rx / Tx",
+  "card.detail.today": "Today",
+  "card.detail.utilization": "Utilization",
+  "card.detail.errors_in_out": "Errors in/out",
+  "card.detail.errors_last_hour": "Errors last hour",
+  "card.detail.crc_errors": "CRC errors",
+  "card.detail.duplex": "Duplex",
+  "card.detail.link_up_since": "Link up since",
+  "card.detail.down_since": "Down since",
+  "card.detail.link_changes_1h": "Link changes (1 h)",
+  "card.detail.broadcast": "Broadcast",
+  "card.detail.vlan_pvid": "VLAN (PVID)",
+  "card.detail.tagged_vlans": "Tagged VLANs",
+  "card.detail.poe": "PoE",
+  "card.detail.trunk": "Trunk",
+  "card.detail.neighbour": "Neighbour",
+  "card.detail.remote_port": "Remote port",
+  "card.detail.devices_on_port": "Devices on this port",
+  "card.detail.mac_behind_uplink": "{count} MAC addresses behind this port (uplink)",
+  "editor.entities": "Backplane devices",
+  "editor.sfp_ports": "SFP ports at the end (empty = auto)",
+  "editor.topology": "Show topology links",
+  "editor.appearance": "Appearance",
+  "editor.style": "Style",
+  "editor.style_gold": "Gold (default)",
+  "editor.style_theme": "Follow my theme",
+  "editor.style_minimal": "Minimal (no frame)",
+  "editor.glow": "Glow",
+  "editor.glow_default": "Style default",
+  "editor.glow_none": "None",
+  "editor.glow_soft": "Soft",
+  "editor.glow_normal": "Normal",
+  "editor.glow_strong": "Strong",
+  "editor.accent_color": "Accent colour (e.g. #ffd700, var(--primary-color))",
+  "editor.accent_color_short": "Accent colour",
+  "editor.background": "Card background",
+  "editor.border_color": "Border colour",
+  "editor.border_width": "Border width (px)",
+  "editor.border_radius": "Corner radius (px)",
+  "editor.glow_color": "Glow colour",
+  "editor.glow_blur": "Glow blur (px)",
+  "editor.glow_spread": "Glow spread (px)",
+  "editor.chassis_color": "Switch chassis colour",
+  "editor.title": "Title",
+  "editor.layout": "Layout",
+  "editor.layout_vertical": "Tree, top down",
+  "editor.layout_horizontal": "Tree, left to right",
+  "editor.height": "Height",
+  "editor.hide_names": "Hide names (for screenshots)",
+  "editor.details": "Show the details panel",
+  "editor.map_entities_helper": "Sites and the VPN link between them are set in YAML (sites:, vpn:), see the README.",
+  "map.title": "Network map",
+  "map.subtitle_sites": "{count} sites",
+  "map.subtitle_device_one": "{count} network device",
+  "map.subtitle_device_many": "{count} network devices",
+  "map.subtitle_endpoints": "{count} endpoints",
+  "map.subtitle_auto": "auto-discovered via LLDP + MAC tables",
+  "map.chip.online": "Online",
+  "map.chip.hottest_link": "Hottest link",
+  "map.tool.vertical": "Top down",
+  "map.tool.horizontal": "Left to right",
+  "map.tool.fit": "Fit",
+  "map.tool.reset": "Reset layout",
+  "map.tool.reset_title": "Forget dragged positions",
+  "map.tool.hide_names": "Hide names",
+  "map.tool.export_png": "Export PNG",
+  "map.legend.load_low": "load < 30 %",
+  "map.legend.thicker_faster": "thicker = faster",
+  "map.legend.hint": "moving dots = live traffic · drag nodes, scroll to zoom",
+  "map.clients_port_one": "clients on port {span}",
+  "map.clients_port_many": "clients on ports {span}",
+  "map.via_isp_router": "via the ISP router",
+  "map.lldp_neighbour": "LLDP neighbour",
+  "map.last_seen": "last seen {ago}",
+  "map.path_drops_24h": "{count} path drops in 24 h",
+  "map.side.overview": "Overview",
+  "map.side.busiest_links": "Busiest links",
+  "map.side.no_load_data": "No load data yet.",
+  "map.side.how_found": "How it was found",
+  "map.side.how_found_body": "LLDP between switches and hosts, MAC tables for endpoints, router ports from bp-ports. Nothing placed by hand: drag a node to pin it, tap a node or link for details.",
+  "map.side.endpoints": "Endpoints",
+  "map.side.count_on": "{count} on {owner}",
+  "map.side.device_one": "{count} device",
+  "map.side.device_many": "{count} devices",
+  "map.side.uplink": "Uplink",
+  "map.side.system": "System",
+  "map.side.address": "Address",
+  "map.side.seen_over_lldp": "Seen by Backplane over LLDP, not polled itself.",
+  "map.side.device": "Device",
+  "map.side.device_offline": "Device · offline",
+  "map.side.model": "Model",
+  "map.side.uptime": "Uptime",
+  "map.side.down_for": "Down for",
+  "map.side.ports_up": "Ports up",
+  "map.side.traffic_in": "Traffic in",
+  "map.side.traffic_out": "Traffic out",
+  "map.side.open_entity": "Open entity",
+  "map.side.link": "Link",
+  "map.side.link_down": "Link · down",
+  "map.side.no_port_data": "No port data for this link.",
+  "map.side.side_of": "{name} side",
+  "map.side.load": "Load",
+  "map.side.in_at": "In at {name}",
+  "map.side.out_at": "Out at {name}",
+  "map.side.errors": "Errors",
+  "map.side.state": "State",
+  "map.side.traffic_session": "Traffic · this session",
+};
+
+const I18N_CACHE = { en: I18N_EN };
+const I18N_PENDING = new Map();
+const I18N_LISTENERS = new Set();
+
+const bpLang = (hass) => {
+  const raw = (hass && (hass.language || (hass.locale && hass.locale.language))) || "en";
+  const base = String(raw).trim().toLowerCase().split(/[-_]/)[0];
+  return /^[a-z]{2,3}$/.test(base) ? base : "en";
+};
+
+const ensureLang = (hass) => {
+  const lang = bpLang(hass);
+  if (lang in I18N_CACHE || I18N_PENDING.has(lang) || typeof fetch !== "function") return;
+  const req = fetch(`${BP_URL_BASE}/lang/${lang}.json?v=${encodeURIComponent(BP_VERSION)}`)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      I18N_CACHE[lang] = data && typeof data === "object" && !Array.isArray(data) ? data : null;
+      if (I18N_CACHE[lang]) for (const fn of I18N_LISTENERS) fn(lang);
+    })
+    .catch(() => {
+      I18N_CACHE[lang] = null;
+    })
+    .finally(() => {
+      I18N_PENDING.delete(lang);
+    });
+  I18N_PENDING.set(lang, req);
+};
+
+const bpT = (hass, key, vars) => {
+  const dict = I18N_CACHE[bpLang(hass)];
+  let out = (dict && typeof dict[key] === "string" ? dict[key] : I18N_EN[key]) ?? key;
+  if (vars) {
+    out = out.replace(/\{(\w+)\}/g, (_, name) => (vars[name] != null ? String(vars[name]) : `{${name}}`));
+  }
+  return out;
+};
 
 const SPEED_COLORS = [
   [100000, "#f5f5f5", "100G"],
@@ -87,8 +299,8 @@ const speedColor = (mbit) => {
   return "#3a3a3a";
 };
 
-const speedLabel = (mbit) => {
-  if (!mbit) return "down";
+const speedLabel = (mbit, hass = null) => {
+  if (!mbit) return bpT(hass, "common.down");
   if (mbit >= 1000) return `${mbit / 1000 % 1 ? (mbit / 1000).toFixed(1) : mbit / 1000} Gbit`;
   return `${mbit} Mbit`;
 };
@@ -334,6 +546,11 @@ class BackplaneCard extends HTMLElement {
   }
 
   connectedCallback() {
+    if (!this._onLang) {
+      this._onLang = () => this._render();
+    }
+    I18N_LISTENERS.add(this._onLang);
+    if (this._hass) ensureLang(this._hass);
     if (!this._resize && window.ResizeObserver) {
       this._resize = new ResizeObserver((entries) => {
         const width = entries[0].contentRect.width;
@@ -348,7 +565,12 @@ class BackplaneCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._onLang) I18N_LISTENERS.delete(this._onLang);
     if (this._resize) this._resize.disconnect();
+  }
+
+  _t(key, vars) {
+    return bpT(this._hass, key, vars);
   }
 
   static getConfigElement() {
@@ -383,13 +605,14 @@ class BackplaneCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    ensureLang(hass);
     if (!this._items) return;
-    const signature = this._items
+    const signature = `${bpLang(hass)}|${this._items
       .map((item) => {
         const state = hass.states[item.entity];
         return state ? `${state.last_updated}` : "x";
       })
-      .join("|");
+      .join("|")}`;
     if (signature === this._signature) return;
     this._signature = signature;
     for (const item of this._items) {
@@ -536,7 +759,7 @@ class BackplaneCard extends HTMLElement {
           <line x1="${x1}" y1="46" x2="${x2}" y2="46" stroke="${color}" stroke-width="3" stroke-dasharray="6 10" ${
             dur ? `style="animation: bp-flow ${(dur * 3).toFixed(2)}s linear infinite"` : ""
           }/>
-          <text x="${(x1 + x2) / 2}" y="36" text-anchor="middle" fill="#bdbdbd" font-size="10">${esc(l.pa)} ⟷ ${esc(l.pb)} · ${esc(speedLabel(l.spd))}</text>
+          <text x="${(x1 + x2) / 2}" y="36" text-anchor="middle" fill="#bdbdbd" font-size="10">${esc(l.pa)} ⟷ ${esc(l.pb)} · ${esc(speedLabel(l.spd, this._hass))}</text>
           <text x="${(x1 + x2) / 2}" y="64" text-anchor="middle" fill="${IN_COLOR}" font-size="10">${esc(fmtRate(l.bps))}</text>`;
       })
       .join("");
@@ -558,12 +781,12 @@ class BackplaneCard extends HTMLElement {
   _renderSwitch(item) {
     const state = this._hass.states[item.entity];
     if (!state) {
-      return `<div class="sw unavail">Entity ${esc(item.entity)} not found</div>`;
+      return `<div class="sw unavail">${esc(this._t("card.entity_not_found", { entity: item.entity }))}</div>`;
     }
     const a = state.attributes;
     let sys = a.system;
     if (!sys || !a.ports) {
-      return `<div class="sw unavail">${esc(state.attributes.friendly_name || item.entity)}: waiting for data</div>`;
+      return `<div class="sw unavail">${esc(this._t("card.waiting_for_data", { name: state.attributes.friendly_name || item.entity }))}</div>`;
     }
     const offline = isOffline(state);
     const conn = a.conn || {};
@@ -588,27 +811,27 @@ class BackplaneCard extends HTMLElement {
     vids.forEach((v, i) => (vlanColor[v] = VLAN_COLORS[i % VLAN_COLORS.length]));
     this._vctx = vlanOn ? { color: vlanColor } : null;
     const vlanChip = hasVlans
-      ? `<span class="chip tog ${vlanOn ? "on" : ""}" data-vlan="1" data-entity="${esc(item.entity)}">VLAN <b>${vlanOn ? "on" : vids.length}</b></span>`
+      ? `<span class="chip tog ${vlanOn ? "on" : ""}" data-vlan="1" data-entity="${esc(item.entity)}">VLAN <b>${esc(vlanOn ? this._t("common.on") : vids.length)}</b></span>`
       : "";
 
     const chips = offline
       ? [
-          `<span class="chip bad">Offline <b style="color:#ff8a80">${esc(fmtDur(conn.down_now))}</b></span>`,
-          a.health ? `<span class="chip bad">Health <b style="color:#ff8a80">${esc(a.health.score)}</b></span>` : "",
+          `<span class="chip bad">${esc(this._t("card.chip.offline"))} <b style="color:#ff8a80">${esc(fmtDur(conn.down_now))}</b></span>`,
+          a.health ? `<span class="chip bad">${esc(this._t("card.chip.health"))} <b style="color:#ff8a80">${esc(a.health.score)}</b></span>` : "",
         ].join("")
       : [
-      `<span class="chip">Up <b>${esc(fmtUptime(sys.uptime))}</b></span>`,
+      `<span class="chip">${esc(this._t("card.chip.up"))} <b>${esc(fmtUptime(sys.uptime))}</b></span>`,
       sys.cpu != null ? `<span class="chip">CPU <b>${esc(sys.cpu)}%</b></span>` : "",
-      `<span class="chip">Ports <b>${esc(totals.up)}/${esc(totals.total)}</b></span>`,
+      `<span class="chip">${esc(this._t("card.chip.ports"))} <b>${esc(totals.up)}/${esc(totals.total)}</b></span>`,
       `<span class="chip">&darr; <b>${esc(fmtRate(totals.in))}</b> &uarr; <b>${esc(fmtRate(totals.out))}</b></span>`,
       totals.day_in != null
-        ? `<span class="chip">Today <b>&darr;${esc(fmtBytes(totals.day_in))} &uarr;${esc(fmtBytes(totals.day_out))}</b></span>`
+        ? `<span class="chip">${esc(this._t("card.chip.today"))} <b>&darr;${esc(fmtBytes(totals.day_in))} &uarr;${esc(fmtBytes(totals.day_out))}</b></span>`
         : "",
       poe ? `<span class="chip">PoE <b>${esc(poe.used)}/${esc(poe.budget)} W</b></span>` : "",
-      a.health ? `<span class="chip ${a.health.grade === "critical" ? "bad" : ""}">Health <b style="color:${GRADE_COLORS[a.health.grade]}">${esc(a.health.score)}</b></span>` : "",
+      a.health ? `<span class="chip ${a.health.grade === "critical" ? "bad" : ""}">${esc(this._t("card.chip.health"))} <b style="color:${GRADE_COLORS[a.health.grade]}">${esc(a.health.score)}</b></span>` : "",
       ...badSensors.map((s) => `<span class="chip bad">${esc(s.name)}: ${esc(s.status)}</span>`),
-      conn.outages_24h ? `<span class="chip ${conn.down_24h >= 300 ? "bad" : ""}">Outages 24 h <b>${esc(conn.outages_24h)}</b></span>` : "",
-      conn.path_drops_24h ? `<span class="chip" title="The device kept running (uptime unchanged), only the network path to it dropped">Path drops 24 h <b>${esc(conn.path_drops_24h)}</b></span>` : "",
+      conn.outages_24h ? `<span class="chip ${conn.down_24h >= 300 ? "bad" : ""}">${esc(this._t("card.chip.outages_24h"))} <b>${esc(conn.outages_24h)}</b></span>` : "",
+      conn.path_drops_24h ? `<span class="chip" title="${esc(this._t("card.chip.path_drops_title"))}">${esc(this._t("card.chip.path_drops_24h"))} <b>${esc(conn.path_drops_24h)}</b></span>` : "",
       vlanChip,
     ].join("");
 
@@ -624,13 +847,13 @@ class BackplaneCard extends HTMLElement {
             const name = (sys.vlans || {})[String(v)];
             return `<span class="lg"><i style="background:${vlanColor[v]}"></i>VLAN ${esc(v)}${name && name !== `VLAN${v}` && name !== String(v) ? ` &middot; ${esc(name)}` : ""}</span>`;
           }),
-          `<span class="lg"><i style="background:transparent;border:1px solid #bbb;border-radius:50%"></i>dots = tagged</span>`,
+          `<span class="lg"><i style="background:transparent;border:1px solid #bbb;border-radius:50%"></i>${esc(this._t("card.legend.dots_tagged"))}</span>`,
         ].join("")
       : [
       ...lags.map(
         (lag) =>
           `<span class="lg"><i style="background:${lagColor[lag.n]}"></i>${esc(lag.n)} &middot; ${esc(
-            speedLabel(lag.spd),
+            speedLabel(lag.spd, this._hass),
           )}${lag.mem && lag.mem.length ? ` &middot; ${esc(lag.mem.join("+"))}` : ""}</span>`,
       ),
       // only the speed classes that are in use on this device
@@ -642,15 +865,15 @@ class BackplaneCard extends HTMLElement {
     const hist = this._history[item.entity] || { in: [], out: [] };
     const traffic = `
       <div class="box">
-        <h4>Traffic <span><span style="color:${IN_COLOR}">&darr; ${esc(fmtRate(totals.in))}</span> &nbsp; <span style="color:${OUT_COLOR}">&uarr; ${esc(fmtRate(totals.out))}</span></span></h4>
+        <h4>${esc(this._t("card.box.traffic"))} <span><span style="color:${IN_COLOR}">&darr; ${esc(fmtRate(totals.in))}</span> &nbsp; <span style="color:${OUT_COLOR}">&uarr; ${esc(fmtRate(totals.out))}</span></span></h4>
         ${this._renderSpark(hist)}
       </div>`;
     const poeBox = poe
       ? `
       <div class="box">
-        <h4>PoE <span>${esc(poe.used)} W of ${esc(poe.budget)} W</span></h4>
+        <h4>PoE <span>${esc(this._t("card.box.poe_of", { used: poe.used, budget: poe.budget }))}</span></h4>
         <div class="bar"><i style="width:${Math.min(100, poe.budget ? (poe.used / poe.budget) * 100 : 0).toFixed(1)}%"></i></div>
-        <div class="muted">${esc(poe.ports)} powered device${poe.ports === 1 ? "" : "s"} &middot; ${poe.on ? "PSE on" : "PSE off"}</div>
+        <div class="muted">${esc(this._t(poe.ports === 1 ? "card.box.poe_device_one" : "card.box.poe_device_many", { count: poe.ports }))} &middot; ${esc(this._t(poe.on ? "card.box.pse_on" : "card.box.pse_off"))}</div>
         ${this._renderPoeList(item, eth)}
       </div>`
       : "";
@@ -682,12 +905,12 @@ class BackplaneCard extends HTMLElement {
   }
 
   _renderOffline(conn) {
-    const lastSeen = conn.last_seen ? `${fmtAgo(Date.now() / 1000 - conn.last_seen)} ago` : "never";
+    const lastSeen = conn.last_seen ? this._t("common.ago", { time: fmtAgo(Date.now() / 1000 - conn.last_seen) }) : this._t("common.never");
     const since = conn.since ? new Date(conn.since * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "-";
-    const extra = conn.outages_24h > 1 ? ` &middot; ${esc(conn.outages_24h)} outages in 24 h (${esc(fmtDur(conn.down_24h))})` : "";
+    const extra = conn.outages_24h > 1 ? ` &middot; ${esc(this._t("card.offline.outages_24h", { count: conn.outages_24h, duration: fmtDur(conn.down_24h) }))}` : "";
     return `<div class="offline"><span class="dot"></span><div>
-      <div class="big">OFFLINE</div>
-      <div class="txt">No SNMP answer since ${esc(since)} (${esc(fmtDur(conn.down_now))}) &middot; last data ${esc(lastSeen)}${extra}<br>The panel below shows the last known state.</div>
+      <div class="big">${esc(this._t("card.offline.title"))}</div>
+      <div class="txt">${esc(this._t("card.offline.no_answer", { since, duration: fmtDur(conn.down_now) }))} &middot; ${esc(this._t("card.offline.last_data", { last_seen: lastSeen }))}${extra}<br>${esc(this._t("card.offline.last_known"))}</div>
     </div></div>`;
   }
 
@@ -858,12 +1081,12 @@ class BackplaneCard extends HTMLElement {
       const isSel = selected === port.i;
       const lag = port.lag ? lagColor[port.lag] : null;
       const tip = [
-        `Port ${port.n}${port.a ? ` (${port.a})` : ""}`,
-        up ? speedLabel(port.spd) : port.adm ? "no link" : "disabled",
-        up ? `in ${fmtRate(port.in)} / out ${fmtRate(port.out)}` : "",
-        port.pw ? `PoE ${port.pw} W` : poeOn ? "PoE on" : "",
-        port.lag ? `trunk ${port.lag}` : "",
-        port.vlan != null ? `VLAN ${port.vlan}${port.tag && port.tag.length ? ` + tagged ${port.tag.join(", ")}` : ""}` : "",
+        `${this._t("common.port")} ${port.n}${port.a ? ` (${port.a})` : ""}`,
+        up ? speedLabel(port.spd, this._hass) : port.adm ? this._t("card.port.no_link") : this._t("card.port.disabled"),
+        up ? this._t("card.port.in_out", { in: fmtRate(port.in), out: fmtRate(port.out) }) : "",
+        port.pw ? `PoE ${port.pw} W` : poeOn ? this._t("card.port.poe_on") : "",
+        port.lag ? this._t("card.port.trunk", { lag: port.lag }) : "",
+        port.vlan != null ? `VLAN ${port.vlan}${port.tag && port.tag.length ? ` + ${this._t("card.port.tagged", { vlans: port.tag.join(", ") })}` : ""}` : "",
         port.nb ? `LLDP: ${port.nb.name || ""} ${port.nb.port ? `(${port.nb.port})` : ""}` : "",
       ]
         .filter(Boolean)
@@ -952,7 +1175,7 @@ class BackplaneCard extends HTMLElement {
     const start = now - 3600 * 1000;
     const all = hist.in.concat(hist.out);
     if (hist.in.length < 2) {
-      return `<div class="spark" style="display:flex;align-items:center;justify-content:center;font-size:11px;opacity:.6">collecting samples...</div>`;
+      return `<div class="spark" style="display:flex;align-items:center;justify-content:center;font-size:11px;opacity:.6">${esc(this._t("common.collecting_samples"))}</div>`;
     }
     const max = Math.max(1000, ...all.map((p) => p[1])) * 1.1;
     const sx = (t) => ((t - start) / (now - start)) * W;
@@ -991,18 +1214,19 @@ class BackplaneCard extends HTMLElement {
     const list = shown.length
       ? shown
           .map((f) => `<div class="fd"><i style="background:${LEVEL_COLORS[f.level]};box-shadow:0 0 5px ${LEVEL_COLORS[f.level]}"></i><span>${esc(f.msg)}</span></div>`)
-          .join("") + (more > 0 ? `<div class="muted">+${more} more</div>` : "")
-      : `<div class="fd"><i style="background:#69f0ae;box-shadow:0 0 5px #69f0ae"></i><span>All ports and hardware healthy</span></div>`;
+          .join("") + (more > 0 ? `<div class="muted">${esc(this._t("card.box.health_more", { count: more }))}</div>` : "")
+      : `<div class="fd"><i style="background:#69f0ae;box-shadow:0 0 5px #69f0ae"></i><span>${esc(this._t("card.box.health_all_ok"))}</span></div>`;
     const stpLine =
       stp && stp.tc != null
-        ? `<div class="muted" style="margin-top:6px">Spanning tree: ${esc(stp.tc)} topology changes${stp.since != null ? ` &middot; last ${esc(fmtAgo(stp.since))} ago` : ""}</div>`
+        ? `<div class="muted" style="margin-top:6px">${esc(this._t("card.box.stp", { count: stp.tc }))}${stp.since != null ? ` &middot; ${esc(this._t("card.box.stp_last", { ago: this._t("common.ago", { time: fmtAgo(stp.since) }) }))}` : ""}</div>`
         : "";
     const c = conn || {};
     // outages are listed as findings; only confirm a clean 24 h here
     const reachLine = c.online === false || c.outages_24h
       ? ""
-      : `<div class="muted" style="margin-top:6px">Reachability: no outages in 24 h</div>`;
-    return `<div class="box"><h4>Health <span style="color:${color}">${esc(health.grade)}</span></h4><div class="hb">${ring}<div>${list}${stpLine}${c.last_seen != null || c.online != null ? reachLine : ""}</div></div></div>`;
+      : `<div class="muted" style="margin-top:6px">${esc(this._t("card.box.reachability_ok"))}</div>`;
+    const gradeLabel = this._t(`grade.${health.grade}`);
+    return `<div class="box"><h4>${esc(this._t("card.box.health"))} <span style="color:${color}">${esc(gradeLabel === `grade.${health.grade}` ? health.grade : gradeLabel)}</span></h4><div class="hb">${ring}<div>${list}${stpLine}${c.last_seen != null || c.online != null ? reachLine : ""}</div></div></div>`;
   }
 
   _renderPoeList(item, eth) {
@@ -1012,8 +1236,8 @@ class BackplaneCard extends HTMLElement {
       .map(
         (p) => `<div class="li" data-port="${p.i}" data-entity="${esc(item.entity)}">
           <span class="p" title="${esc(p.n)}">${esc(shortPort(p.n))}</span>
-          <span class="n">${esc((p.nb && p.nb.name) || p.a || "powered device")}</span>
-          <span class="r">${p.pw != null ? `${esc(p.pw)} W` : "on"}</span></div>`,
+          <span class="n">${esc((p.nb && p.nb.name) || p.a || this._t("card.box.powered_device"))}</span>
+          <span class="r">${p.pw != null ? `${esc(p.pw)} W` : esc(this._t("common.on"))}</span></div>`,
       )
       .join("")}</div>`;
   }
@@ -1029,24 +1253,24 @@ class BackplaneCard extends HTMLElement {
           .map(
             (p) => `<div class="li" data-port="${p.i}" data-entity="${esc(item.entity)}">
               <span class="p" title="${esc(p.n)}">${esc(shortPort(p.n))}</span>
-              <span class="n">${esc(p.nb ? p.nb.name || (p.mac || []).map((m) => m.n).find(Boolean) || p.a || p.nb.descr || "unknown" : [...new Set(p.mac.map(macName).filter(Boolean))].join(", "))}</span>
+              <span class="n">${esc(p.nb ? p.nb.name || (p.mac || []).map((m) => m.n).find(Boolean) || p.a || p.nb.descr || this._t("common.unknown") : [...new Set(p.mac.map(macName).filter(Boolean))].join(", "))}</span>
               <span class="r">${esc(p.nb ? p.nb.port || "LLDP" : (p.mac.find((m) => m.ip) || {}).ip || "MAC")}</span></div>`,
           )
           .join("")
-      : `<div class="muted">No neighbours or known devices found.</div>`;
+      : `<div class="muted">${esc(this._t("card.box.no_neighbours"))}</div>`;
     const topList = busiest.length
       ? busiest
           .map(
             (p) => `<div class="li" data-port="${p.i}" data-entity="${esc(item.entity)}">
               <span class="p" title="${esc(p.n)}">${esc(shortPort(p.n))}</span>
-              <span class="n">${esc(portLabel(p) || speedLabel(p.spd))}</span>
+              <span class="n">${esc(portLabel(p) || speedLabel(p.spd, this._hass))}</span>
               <span class="r">&darr;${esc(fmtRate(p.in))} &uarr;${esc(fmtRate(p.out))}</span></div>`,
           )
           .join("")
-      : `<div class="muted">No active ports.</div>`;
+      : `<div class="muted">${esc(this._t("card.box.no_active_ports"))}</div>`;
     return `
-      <div class="box"><h4>Neighbours &amp; devices <span>LLDP + MAC</span></h4><div class="list">${nbList}</div></div>
-      <div class="box"><h4>Top talkers <span>tap a port for details</span></h4><div class="list">${topList}</div></div>`;
+      <div class="box"><h4>${esc(this._t("card.box.neighbours"))} <span>LLDP + MAC</span></h4><div class="list">${nbList}</div></div>
+      <div class="box"><h4>${esc(this._t("card.box.top_talkers"))} <span>${esc(this._t("card.box.tap_for_details"))}</span></h4><div class="list">${topList}</div></div>`;
   }
 
   _renderDetail(item, port, lagColor) {
@@ -1056,33 +1280,33 @@ class BackplaneCard extends HTMLElement {
     const util =
       port.up && port.spd ? `${((Math.max(port.in, port.out) / (port.spd * 1e6)) * 100).toFixed(2)} %` : "-";
     const fields = [
-      kv("Status", port.up ? "link up" : port.adm ? "no link" : "disabled", port.up ? "#69f0ae" : "#ff8a80"),
-      kv("Speed", port.up ? speedLabel(port.spd) : "-", port.up ? speedColor(port.spd) : null),
-      kv("In", fmtRate(port.in), IN_COLOR),
-      kv("Out", fmtRate(port.out), OUT_COLOR),
-      port.sfp ? kv("Transceiver", port.sfp.type || "SFP") : "",
-      port.sfp && port.sfp.t != null ? kv("SFP temp", `${Number(port.sfp.t).toFixed(1)} \u00b0C`, port.sfp.t >= 70 ? "#ffb300" : null) : "",
-      port.sfp ? kv("Optical Rx / Tx", `${port.sfp.rx != null ? Number(port.sfp.rx).toFixed(1) : "-"} / ${port.sfp.tx != null ? Number(port.sfp.tx).toFixed(1) : "-"} dBm`, port.sfp.rx != null && port.sfp.rx <= -20 ? "#ff5252" : null) : "",
-      port.vd ? kv("Today", `\u2193 ${fmtBytes(port.vd[0])}  \u2191 ${fmtBytes(port.vd[1])}`) : "",
-      kv("Utilization", util),
-      kv("Errors in/out", `${port.ie} / ${port.oe}`, port.ie || port.oe ? "#ffb300" : null),
-      port.err_h != null ? kv("Errors last hour", port.err_h, port.err_h ? "#ffb300" : null) : "",
-      port.fcs != null ? kv("CRC errors", port.fcs, port.fcs ? "#ffb300" : null) : "",
-      port.dup ? kv("Duplex", port.dup, port.dup === "half" ? "#ffb300" : null) : "",
-      port.ls ? kv(port.up ? "Link up since" : "Down since", fmtSince(port.ls)) : "",
-      port.flaps_h ? kv("Link changes (1 h)", port.flaps_h, "#ffb300") : "",
-      port.bc != null ? kv("Broadcast", `${port.bc} pkt/s`, port.bc >= 1000 ? "#ff5252" : null) : "",
-      port.vlan != null ? kv("VLAN (PVID)", port.vlan) : "",
-      port.tag && port.tag.length ? kv("Tagged VLANs", port.tag.join(", "), "#40c4ff") : "",
-      port.poe ? kv("PoE", port.pw != null ? `${port.pw} W` : port.poe, port.poe === "delivering" ? "#ffb300" : null) : "",
-      port.lag ? kv("Trunk", port.lag, lagColor[port.lag]) : "",
-      port.nb ? kv("Neighbour", port.nb.name || "-", "#40c4ff") : "",
-      port.nb && port.nb.port ? kv("Remote port", port.nb.port) : "",
+      kv(this._t("card.detail.status"), port.up ? this._t("card.port.link_up") : port.adm ? this._t("card.port.no_link") : this._t("card.port.disabled"), port.up ? "#69f0ae" : "#ff8a80"),
+      kv(this._t("card.detail.speed"), port.up ? speedLabel(port.spd, this._hass) : "-", port.up ? speedColor(port.spd) : null),
+      kv(this._t("card.detail.in"), fmtRate(port.in), IN_COLOR),
+      kv(this._t("card.detail.out"), fmtRate(port.out), OUT_COLOR),
+      port.sfp ? kv(this._t("card.detail.transceiver"), port.sfp.type || "SFP") : "",
+      port.sfp && port.sfp.t != null ? kv(this._t("card.detail.sfp_temp"), `${Number(port.sfp.t).toFixed(1)} \u00b0C`, port.sfp.t >= 70 ? "#ffb300" : null) : "",
+      port.sfp ? kv(this._t("card.detail.optical_rx_tx"), `${port.sfp.rx != null ? Number(port.sfp.rx).toFixed(1) : "-"} / ${port.sfp.tx != null ? Number(port.sfp.tx).toFixed(1) : "-"} dBm`, port.sfp.rx != null && port.sfp.rx <= -20 ? "#ff5252" : null) : "",
+      port.vd ? kv(this._t("card.detail.today"), `\u2193 ${fmtBytes(port.vd[0])}  \u2191 ${fmtBytes(port.vd[1])}`) : "",
+      kv(this._t("card.detail.utilization"), util),
+      kv(this._t("card.detail.errors_in_out"), `${port.ie} / ${port.oe}`, port.ie || port.oe ? "#ffb300" : null),
+      port.err_h != null ? kv(this._t("card.detail.errors_last_hour"), port.err_h, port.err_h ? "#ffb300" : null) : "",
+      port.fcs != null ? kv(this._t("card.detail.crc_errors"), port.fcs, port.fcs ? "#ffb300" : null) : "",
+      port.dup ? kv(this._t("card.detail.duplex"), port.dup, port.dup === "half" ? "#ffb300" : null) : "",
+      port.ls ? kv(port.up ? this._t("card.detail.link_up_since") : this._t("card.detail.down_since"), fmtSince(port.ls)) : "",
+      port.flaps_h ? kv(this._t("card.detail.link_changes_1h"), port.flaps_h, "#ffb300") : "",
+      port.bc != null ? kv(this._t("card.detail.broadcast"), `${port.bc} pkt/s`, port.bc >= 1000 ? "#ff5252" : null) : "",
+      port.vlan != null ? kv(this._t("card.detail.vlan_pvid"), port.vlan) : "",
+      port.tag && port.tag.length ? kv(this._t("card.detail.tagged_vlans"), port.tag.join(", "), "#40c4ff") : "",
+      port.poe ? kv(this._t("card.detail.poe"), port.pw != null ? `${port.pw} W` : port.poe, port.poe === "delivering" ? "#ffb300" : null) : "",
+      port.lag ? kv(this._t("card.detail.trunk"), port.lag, lagColor[port.lag]) : "",
+      port.nb ? kv(this._t("card.detail.neighbour"), port.nb.name || "-", "#40c4ff") : "",
+      port.nb && port.nb.port ? kv(this._t("card.detail.remote_port"), port.nb.port) : "",
     ].join("");
     return `
       <div class="box" style="flex-basis:100%">
-        <h4>Port ${esc(port.n)}${port.a ? ` &middot; ${esc(port.a)}` : ""}
-          <span class="close" data-close="1" data-entity="${esc(item.entity)}">close &times;</span></h4>
+        <h4>${esc(this._t("common.port"))} ${esc(port.n)}${port.a ? ` &middot; ${esc(port.a)}` : ""}
+          <span class="close" data-close="1" data-entity="${esc(item.entity)}">${esc(this._t("common.close"))} &times;</span></h4>
         <div class="grid">${fields}</div>
         ${port.nb && port.nb.descr ? `<div class="muted">${esc(port.nb.descr)}</div>` : ""}
         ${this._renderDevices(port)}
@@ -1092,13 +1316,13 @@ class BackplaneCard extends HTMLElement {
 
   _renderDevices(port) {
     if (port.mac && port.mac.length) {
-      return `<div class="devs"><div class="k" style="font-size:10px;opacity:.6;text-transform:uppercase;letter-spacing:.5px">Devices on this port</div>${port.mac
+      return `<div class="devs"><div class="k" style="font-size:10px;opacity:.6;text-transform:uppercase;letter-spacing:.5px">${esc(this._t("card.detail.devices_on_port"))}</div>${port.mac
         .map(
           (m) => `<div class="li" style="cursor:default"><span class="p" style="min-width:0">●</span><span class="n">${esc(m.n || (m.v ? `${m.v} · ${m.m}` : m.m))}</span><span class="r">${esc(m.ip || (m.n ? m.m : ""))}</span></div>`,
         )
         .join("")}</div>`;
     }
-    if (port.mac_n) return `<div class="muted">${esc(port.mac_n)} MAC addresses behind this port (uplink)</div>`;
+    if (port.mac_n) return `<div class="muted">${esc(this._t("card.detail.mac_behind_uplink", { count: port.mac_n }))}</div>`;
     return "";
   }
 }
@@ -1118,40 +1342,60 @@ const APPEARANCE_KEYS = [
 ];
 
 class BackplaneCardEditor extends HTMLElement {
+  connectedCallback() {
+    if (!this._onLang) this._onLang = () => this._config && this._render();
+    I18N_LISTENERS.add(this._onLang);
+    if (this._hass) ensureLang(this._hass);
+  }
+
+  disconnectedCallback() {
+    if (this._onLang) I18N_LISTENERS.delete(this._onLang);
+  }
+
   setConfig(config) {
     this._config = { ...config };
     this._render();
   }
 
   set hass(hass) {
+    const lang = bpLang(hass);
+    const changed = this._lang && this._lang !== lang;
     this._hass = hass;
-    if (this._form) this._form.hass = hass;
+    this._lang = lang;
+    ensureLang(hass);
+    if (changed && this._config) this._render();
+    else if (this._form) this._form.hass = hass;
+  }
+
+  _t(key, vars) {
+    return bpT(this._hass, key, vars);
   }
 
   _render() {
     if (!this._form) {
       this._form = document.createElement("ha-form");
-      this._form.computeLabel = (schema) =>
-        ({
-          entities: "Backplane devices",
-          sfp_ports: "SFP ports at the end (empty = auto)",
-          topology: "Show topology links",
-          appearance: "Appearance",
-          style: "Style",
-          accent_color: "Accent colour (e.g. #ffd700, var(--primary-color))",
-          background: "Card background",
-          border_color: "Border colour",
-          border_width: "Border width (px)",
-          border_radius: "Corner radius (px)",
-          glow: "Glow",
-          glow_color: "Glow colour",
-          glow_blur: "Glow blur (px)",
-          glow_spread: "Glow spread (px)",
-          chassis_color: "Switch chassis colour",
-        })[schema.name] || schema.name;
       this._form.addEventListener("value-changed", (ev) => this._changed(ev.detail.value));
       this.appendChild(this._form);
     }
+    const t = (key) => this._t(key);
+    this._form.computeLabel = (schema) =>
+      ({
+        entities: t("editor.entities"),
+        sfp_ports: t("editor.sfp_ports"),
+        topology: t("editor.topology"),
+        appearance: t("editor.appearance"),
+        style: t("editor.style"),
+        accent_color: t("editor.accent_color"),
+        background: t("editor.background"),
+        border_color: t("editor.border_color"),
+        border_width: t("editor.border_width"),
+        border_radius: t("editor.border_radius"),
+        glow: t("editor.glow"),
+        glow_color: t("editor.glow_color"),
+        glow_blur: t("editor.glow_blur"),
+        glow_spread: t("editor.glow_spread"),
+        chassis_color: t("editor.chassis_color"),
+      })[schema.name] || schema.name;
     const list = this._config.entities || (this._config.entity ? [this._config.entity] : []);
     this._form.schema = [
       { name: "entities", selector: { entity: { multiple: true, filter: { integration: "backplane", domain: "sensor" } } } },
@@ -1169,9 +1413,9 @@ class BackplaneCardEditor extends HTMLElement {
               select: {
                 mode: "dropdown",
                 options: [
-                  { value: "gold", label: "Gold (default)" },
-                  { value: "theme", label: "Follow my theme" },
-                  { value: "minimal", label: "Minimal (no frame)" },
+                  { value: "gold", label: t("editor.style_gold") },
+                  { value: "theme", label: t("editor.style_theme") },
+                  { value: "minimal", label: t("editor.style_minimal") },
                 ],
               },
             },
@@ -1182,11 +1426,11 @@ class BackplaneCardEditor extends HTMLElement {
               select: {
                 mode: "dropdown",
                 options: [
-                  { value: "", label: "Style default" },
-                  { value: "none", label: "None" },
-                  { value: "soft", label: "Soft" },
-                  { value: "normal", label: "Normal" },
-                  { value: "strong", label: "Strong" },
+                  { value: "", label: t("editor.glow_default") },
+                  { value: "none", label: t("editor.glow_none") },
+                  { value: "soft", label: t("editor.glow_soft") },
+                  { value: "normal", label: t("editor.glow_normal") },
+                  { value: "strong", label: t("editor.glow_strong") },
                 ],
               },
             },
@@ -1323,10 +1567,10 @@ function buildMapGraph(hass, config) {
   const siteDefs = Array.isArray(config.sites) ? config.sites : [];
   const sites = siteDefs.map((s, i) => ({
     id: `s${i}`,
-    name: String((s && s.name) || `Site ${String.fromCharCode(65 + (i % 26))}`),
+    name: String((s && s.name) || bpT(hass, "common.site_fallback", { letter: String.fromCharCode(65 + (i % 26)) })),
   }));
   const loose = items.some((it) => it.site == null);
-  if (loose || !sites.length) sites.push({ id: "s_", name: sites.length ? String(config.other_site || "Other") : "" });
+  if (loose || !sites.length) sites.push({ id: "s_", name: sites.length ? String(config.other_site || bpT(hass, "common.other_site")) : "" });
   const siteId = (it) => (it.site == null ? "s_" : `s${it.site}`);
 
   const nodes = new Map();
@@ -1397,7 +1641,7 @@ function buildMapGraph(hass, config) {
       if (isWanPort(p)) {
         if (!wanUsed.includes(p)) continue;
         const iid = `i:${dev.id}`;
-        nodes.set(iid, { id: iid, kind: "internet", site: dev.site, name: "Internet", sub: `${panelLabel(p)} · ${speedLabel(p.spd)}`, up: true });
+        nodes.set(iid, { id: iid, kind: "internet", site: dev.site, name: "Internet", sub: `${panelLabel(p)} · ${speedLabel(p.spd, hass)}`, up: true });
         addLink(dev.id, iid, p, "wan", "");
         continue;
       }
@@ -1442,7 +1686,7 @@ function buildMapGraph(hass, config) {
     const names = rows.map((p) => panelLabel(p));
     const numeric = rows.map((p) => parseInt(p.n, 10)).filter(Number.isFinite);
     const span = numeric.length === rows.length && numeric.length > 1 ? `${Math.min(...numeric)}–${Math.max(...numeric)}` : names.slice(0, 3).join(", ") + (names.length > 3 ? " …" : "");
-    nodes.set(cid, { id: cid, kind: "clients", site: dev.site, name: `+${count}`, count, sub: `clients on ${rows.length > 1 ? "ports" : "port"} ${span}`, rows, owner: dev.id, up: true });
+    nodes.set(cid, { id: cid, kind: "clients", site: dev.site, name: `+${count}`, count, sub: bpT(hass, rows.length > 1 ? "map.clients_port_many" : "map.clients_port_one", { span }), rows, owner: dev.id, up: true });
     edges.set(`${dev.id}|${cid}`, { id: `${dev.id}|${cid}`, a: dev.id, b: cid, kind: "clients", sides: {}, links: [] });
   }
 
@@ -1450,7 +1694,7 @@ function buildMapGraph(hass, config) {
   for (const n of [...nodes.values()]) {
     if (n.kind === "ext" && n.gateway) {
       const iid = `i:${n.id}`;
-      nodes.set(iid, { id: iid, kind: "internet", site: n.site, name: "Internet", sub: "via the ISP router", up: true });
+      nodes.set(iid, { id: iid, kind: "internet", site: n.site, name: "Internet", sub: bpT(hass, "map.via_isp_router"), up: true });
       edges.set(edgeKey(n.id, iid), { id: edgeKey(n.id, iid), a: n.id, b: iid, kind: "uplink", sides: {}, links: [] });
     }
   }
@@ -1703,13 +1947,16 @@ class BackplaneMap extends HTMLElement {
   }
 
   static getConfigForm() {
+    const ha = typeof document !== "undefined" && document.querySelector && document.querySelector("home-assistant");
+    const hass = ha && ha.hass;
+    const t = (key) => bpT(hass, key);
     return {
       schema: [
         { name: "entities", selector: { entity: { multiple: true, filter: { integration: "backplane", domain: "sensor" } } } },
         { name: "title", selector: { text: {} } },
         {
           name: "layout",
-          selector: { select: { mode: "dropdown", options: [{ value: "vertical", label: "Tree, top down" }, { value: "horizontal", label: "Tree, left to right" }] } },
+          selector: { select: { mode: "dropdown", options: [{ value: "vertical", label: t("editor.layout_vertical") }, { value: "horizontal", label: t("editor.layout_horizontal") }] } },
         },
         { name: "height", selector: { number: { min: 300, max: 1400, step: 20, mode: "box", unit_of_measurement: "px" } } },
         { name: "hide_names", selector: { boolean: {} } },
@@ -1720,8 +1967,8 @@ class BackplaneMap extends HTMLElement {
           flatten: true,
           icon: "mdi:palette",
           schema: [
-            { name: "style", selector: { select: { mode: "dropdown", options: [{ value: "gold", label: "Gold (default)" }, { value: "theme", label: "Follow my theme" }, { value: "minimal", label: "Minimal (no frame)" }] } } },
-            { name: "glow", selector: { select: { mode: "dropdown", options: [{ value: "none", label: "None" }, { value: "soft", label: "Soft" }, { value: "normal", label: "Normal" }, { value: "strong", label: "Strong" }] } } },
+            { name: "style", selector: { select: { mode: "dropdown", options: [{ value: "gold", label: t("editor.style_gold") }, { value: "theme", label: t("editor.style_theme") }, { value: "minimal", label: t("editor.style_minimal") }] } } },
+            { name: "glow", selector: { select: { mode: "dropdown", options: [{ value: "none", label: t("editor.glow_none") }, { value: "soft", label: t("editor.glow_soft") }, { value: "normal", label: t("editor.glow_normal") }, { value: "strong", label: t("editor.glow_strong") }] } } },
             { name: "accent_color", selector: { text: {} } },
             { name: "background", selector: { text: {} } },
             { name: "border_radius", selector: { number: { min: 0, max: 40, step: 1, mode: "box" } } },
@@ -1730,21 +1977,21 @@ class BackplaneMap extends HTMLElement {
       ],
       computeLabel: (s) =>
         ({
-          entities: "Backplane devices",
-          title: "Title",
-          layout: "Layout",
-          height: "Height",
-          hide_names: "Hide names (for screenshots)",
-          details: "Show the details panel",
-          appearance: "Appearance",
-          style: "Style",
-          glow: "Glow",
-          accent_color: "Accent colour",
-          background: "Card background",
-          border_radius: "Corner radius (px)",
+          entities: t("editor.entities"),
+          title: t("editor.title"),
+          layout: t("editor.layout"),
+          height: t("editor.height"),
+          hide_names: t("editor.hide_names"),
+          details: t("editor.details"),
+          appearance: t("editor.appearance"),
+          style: t("editor.style"),
+          glow: t("editor.glow"),
+          accent_color: t("editor.accent_color_short"),
+          background: t("editor.background"),
+          border_radius: t("editor.border_radius"),
         })[s.name],
       computeHelper: (s) =>
-        s.name === "entities" ? "Sites and the VPN link between them are set in YAML (sites:, vpn:), see the README." : undefined,
+        s.name === "entities" ? t("editor.map_entities_helper") : undefined,
     };
   }
 
@@ -1772,6 +2019,16 @@ class BackplaneMap extends HTMLElement {
   }
 
   connectedCallback() {
+    if (!this._onLang) {
+      this._onLang = () => {
+        if (this._hass && this._config) {
+          this._graph = buildMapGraph(this._hass, this._config);
+          this._render();
+        }
+      };
+    }
+    I18N_LISTENERS.add(this._onLang);
+    if (this._hass) ensureLang(this._hass);
     if (!this._ro && window.ResizeObserver) {
       this._ro = new ResizeObserver((entries) => {
         const w = entries[0].contentRect.width;
@@ -1787,7 +2044,12 @@ class BackplaneMap extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._onLang) I18N_LISTENERS.delete(this._onLang);
     if (this._ro) this._ro.disconnect();
+  }
+
+  _t(key, vars) {
+    return bpT(this._hass, key, vars);
   }
 
   getCardSize() {
@@ -1800,9 +2062,10 @@ class BackplaneMap extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    ensureLang(hass);
     if (!this._config) return;
     const items = mapItems(this._config);
-    const sig = items.map((it) => (hass.states[it.entity] ? hass.states[it.entity].last_updated : "x")).join("|");
+    const sig = `${bpLang(hass)}|${items.map((it) => (hass.states[it.entity] ? hass.states[it.entity].last_updated : "x")).join("|")}`;
     if (sig === this._sig) return;
     this._sig = sig;
     this._graph = buildMapGraph(hass, this._config);
@@ -1865,7 +2128,7 @@ class BackplaneMap extends HTMLElement {
   }
 
   _siteName(site, i) {
-    return this._hidden ? `Site ${String.fromCharCode(65 + i)}` : site.name;
+    return this._hidden ? this._t("common.site_fallback", { letter: String.fromCharCode(65 + i) }) : site.name;
   }
 
   // ------------------------------------------------------------ render
@@ -1882,34 +2145,34 @@ class BackplaneMap extends HTMLElement {
     const utils = [...g.edges.values()].filter((e) => e.util != null && !e.down).map((e) => e.util);
     const hottest = utils.length ? Math.max(...utils) : null;
     const siteCount = lay.frames.filter((f) => f.site.name).length;
-    const title = this._config.title != null ? String(this._config.title) : "Network map";
+    const title = this._config.title != null ? String(this._config.title) : this._t("map.title");
     const height = Math.max(300, Math.min(1400, num(this._config.height) || (this._narrow ? 460 : 560)));
     const showSide = this._config.details !== false;
     const vertical = this._orientation !== "horizontal";
 
     const header = `<div class="mhdr">
       <div><div class="mttl">${esc(title)}</div>
-        <div class="msub">${siteCount > 1 ? `${siteCount} sites &middot; ` : ""}${devices.length} network ${devices.length === 1 ? "device" : "devices"} &middot; ${endpoints} endpoints &middot; auto-discovered via LLDP + MAC tables</div></div>
+        <div class="msub">${siteCount > 1 ? `${esc(this._t("map.subtitle_sites", { count: siteCount }))} &middot; ` : ""}${esc(this._t(devices.length === 1 ? "map.subtitle_device_one" : "map.subtitle_device_many", { count: devices.length }))} &middot; ${esc(this._t("map.subtitle_endpoints", { count: endpoints }))} &middot; ${esc(this._t("map.subtitle_auto"))}</div></div>
       <div class="chips">
-        <span class="chip ${online < devices.length ? "bad" : ""}">Online <b>${online}/${devices.length}</b></span>
-        ${hottest != null ? `<span class="chip">Hottest link <b style="color:${utilColor(hottest)}">${esc(Math.round(hottest))} %</b></span>` : ""}
+        <span class="chip ${online < devices.length ? "bad" : ""}">${esc(this._t("map.chip.online"))} <b>${online}/${devices.length}</b></span>
+        ${hottest != null ? `<span class="chip">${esc(this._t("map.chip.hottest_link"))} <b style="color:${utilColor(hottest)}">${esc(Math.round(hottest))} %</b></span>` : ""}
       </div></div>`;
     const tools = `<div class="tools">
-      <button class="tb ${vertical ? "on" : ""}" data-act="vertical">Top down</button>
-      <button class="tb ${vertical ? "" : "on"}" data-act="horizontal">Left to right</button>
-      <button class="tb" data-act="fit">Fit</button>
-      <button class="tb" data-act="reset" title="Forget dragged positions">Reset layout</button>
-      <button class="tb ${this._hidden ? "on" : ""}" data-act="names">Hide names</button>
-      <button class="tb right" data-act="png">Export PNG</button>
+      <button class="tb ${vertical ? "on" : ""}" data-act="vertical">${esc(this._t("map.tool.vertical"))}</button>
+      <button class="tb ${vertical ? "" : "on"}" data-act="horizontal">${esc(this._t("map.tool.horizontal"))}</button>
+      <button class="tb" data-act="fit">${esc(this._t("map.tool.fit"))}</button>
+      <button class="tb" data-act="reset" title="${esc(this._t("map.tool.reset_title"))}">${esc(this._t("map.tool.reset"))}</button>
+      <button class="tb ${this._hidden ? "on" : ""}" data-act="names">${esc(this._t("map.tool.hide_names"))}</button>
+      <button class="tb right" data-act="png">${esc(this._t("map.tool.export_png"))}</button>
       <button class="tb" data-act="svg">SVG</button>
     </div>`;
     const svg = `<svg id="map" xmlns="http://www.w3.org/2000/svg" font-family="var(--primary-font-family, sans-serif)"><g id="vp">${this._svgContent(lay)}</g></svg>`;
     const legend = `<div class="mlegend">
-      <span><i style="border-color:#69f0ae"></i>load &lt; 30 %</span><span><i style="border-color:#ffb300"></i>30&ndash;70 %</span>
-      <span><i style="border-color:#ff5252"></i>&gt; 70 %</span><span><i style="border-color:${MAP_UNKNOWN};border-top-width:6px"></i>thicker = faster</span>
-      <span><i style="border-color:${MAP_DOWN};border-top-style:dashed"></i>down</span>
+      <span><i style="border-color:#69f0ae"></i>${esc(this._t("map.legend.load_low"))}</span><span><i style="border-color:#ffb300"></i>30&ndash;70 %</span>
+      <span><i style="border-color:#ff5252"></i>&gt; 70 %</span><span><i style="border-color:${MAP_UNKNOWN};border-top-width:6px"></i>${esc(this._t("map.legend.thicker_faster"))}</span>
+      <span><i style="border-color:${MAP_DOWN};border-top-style:dashed"></i>${esc(this._t("common.down"))}</span>
       ${this._config.vpn ? `<span><i style="border-color:${MAP_VPN};border-top-style:dashed"></i>${esc(this._vpnLabel())}</span>` : ""}
-      <span>moving dots = live traffic &middot; drag nodes, scroll to zoom</span></div>`;
+      <span>${esc(this._t("map.legend.hint"))}</span></div>`;
     const body = `<div class="mbody ${this._narrow || !showSide ? "narrow" : ""}">
       <div><div class="stage" style="height:${height}px">${svg}</div>${legend}</div>
       ${showSide ? `<div class="side">${this._sidePanel()}</div>` : ""}</div>`;
@@ -2103,7 +2366,7 @@ class BackplaneMap extends HTMLElement {
     const topEnd = e.ends[top] || e.ends[bottom] || { ports: [] };
     const portName = topEnd.lag || (topEnd.ports[0] ? shortPort(topEnd.ports[0]) : "");
     const text = e.down
-      ? `${portName ? `${portName} · ` : ""}down${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}`
+      ? `${portName ? `${portName} · ` : ""}${this._t("common.down")}${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}`
       : `${portName}${e.util != null ? ` · ${e.util < 1 && e.util > 0 ? "<1" : Math.round(e.util)} %` : ""}`;
     const label = text
       ? `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="${e.down ? MAP_DOWN : color}" paint-order="stroke" stroke="#111" stroke-width="3" stroke-opacity=".6">${esc(text)}</text>`
@@ -2148,13 +2411,13 @@ class BackplaneMap extends HTMLElement {
     const circ = 2 * Math.PI * 8;
     const frac = ext || health == null ? 1 : Math.max(0.04, health / 100);
     const sub = down
-      ? `last seen ${n.conn && n.conn.last_seen ? fmtAgo(Date.now() / 1000 - n.conn.last_seen) : "?"} ago`
+      ? this._t("map.last_seen", { ago: this._t("common.ago", { time: n.conn && n.conn.last_seen ? fmtAgo(Date.now() / 1000 - n.conn.last_seen) : "?" }) })
       : ext
-        ? n.sub || (n.host && !this._hidden ? n.host : "LLDP neighbour")
+        ? n.sub || (n.host && !this._hidden ? n.host : this._t("map.lldp_neighbour"))
         : n.sub || n.brand;
     const stroke = selected ? "#fff" : down ? MAP_DOWN : ext ? "color-mix(in srgb, var(--primary-text-color, #eee) 30%, transparent)" : "color-mix(in srgb, var(--_bp-a) 85%, transparent)";
     const glow = !ext && !down ? "filter:drop-shadow(0 0 6px color-mix(in srgb, var(--_bp-a) 45%, transparent))" : "";
-    const drops = !down && n.conn && num(n.conn.path_drops_24h) > 0 ? `<circle cx="${MAP_W / 2 - 9}" cy="${-MAP_H / 2 + 9}" r="3.5" fill="#40c4ff"><title>${esc(`${n.conn.path_drops_24h} path drops in 24 h`)}</title></circle>` : "";
+    const drops = !down && n.conn && num(n.conn.path_drops_24h) > 0 ? `<circle cx="${MAP_W / 2 - 9}" cy="${-MAP_H / 2 + 9}" r="3.5" fill="#40c4ff"><title>${esc(this._t("map.path_drops_24h", { count: n.conn.path_drops_24h }))}</title></circle>` : "";
     return `<g class="node" data-node="${n.key}" ${tr}>
       <rect x="${-MAP_W / 2}" y="${-MAP_H / 2}" width="${MAP_W}" height="${MAP_H}" rx="10" fill="${down ? "#241313" : "#151515"}" stroke-width="${selected ? 2.4 : ext ? 1.2 : 1.8}" ${down ? 'stroke-dasharray="6 4"' : ""} style="stroke:${stroke};${glow}"/>
       <circle cx="${-MAP_W / 2 + 18}" cy="0" r="8" fill="none" stroke="${ringColor}" stroke-opacity=".25" stroke-width="3"/>
@@ -2173,65 +2436,67 @@ class BackplaneMap extends HTMLElement {
     const down = [...g.nodes.values()].filter((n) => n.kind === "device" && !n.up);
     const hot = [...g.edges.values()].filter((e) => e.util != null && !e.down).sort((x, y) => y.util - x.util).slice(0, 3);
     const nameOf = (id) => esc(this._label(g.nodes.get(id)));
-    return `<h5>Overview</h5>
-      ${down.length ? `<div class="sec" style="margin-top:0">${down.map((n) => `<div class="clrow"><b style="color:${MAP_DOWN}">down</b><span>${esc(this._label(n))}</span><span>${esc(fmtDur(n.conn.down_now))}</span></div>`).join("")}</div>` : ""}
-      <div class="sec" style="margin-top:${down.length ? 16 : 0}px"><h5>Busiest links</h5>${
+    return `<h5>${esc(this._t("map.side.overview"))}</h5>
+      ${down.length ? `<div class="sec" style="margin-top:0">${down.map((n) => `<div class="clrow"><b style="color:${MAP_DOWN}">${esc(this._t("common.down"))}</b><span>${esc(this._label(n))}</span><span>${esc(fmtDur(n.conn.down_now))}</span></div>`).join("")}</div>` : ""}
+      <div class="sec" style="margin-top:${down.length ? 16 : 0}px"><h5>${esc(this._t("map.side.busiest_links"))}</h5>${
         hot.length
           ? hot.map((e) => `<div class="clrow" data-pick-edge="${e.key}" style="cursor:pointer"><b style="color:${utilColor(e.util)}">${esc(Math.round(e.util))} %</b><span>${nameOf(e.a)} &harr; ${nameOf(e.b)}</span><span>${esc(fmtRate(Math.max(e.in, e.out)))}</span></div>`).join("")
-          : `<p>No load data yet.</p>`
+          : `<p>${esc(this._t("map.side.no_load_data"))}</p>`
       }</div>
-      <div class="sec"><h5>How it was found</h5><p>LLDP between switches and hosts, MAC tables for endpoints, router ports from bp-ports. Nothing placed by hand: drag a node to pin it, tap a node or link for details.</p></div>`;
+      <div class="sec"><h5>${esc(this._t("map.side.how_found"))}</h5><p>${esc(this._t("map.side.how_found_body"))}</p></div>`;
   }
 
   _nodePanel(n) {
     const g = this._graph;
-    const back = `<div class="close" data-act="clear" style="float:right">close &times;</div>`;
+    const back = `<div class="close" data-act="clear" style="float:right">${esc(this._t("common.close"))} &times;</div>`;
     if (n.kind === "clients") {
       const owner = g.nodes.get(n.owner);
       const rows = n.rows
         .map((p) => {
           const names = (p.mac || []).map(macName).filter(Boolean);
           const label = this._hidden ? "" : p.a || names.slice(0, 2).join(", ");
-          return `<div class="clrow"><b>${esc(panelLabel(p))}</b><span>${esc(label || `${p.mac_n} ${p.mac_n === 1 ? "device" : "devices"}`)}</span><span>${esc(speedLabel(p.spd))}</span></div>`;
+          return `<div class="clrow"><b>${esc(panelLabel(p))}</b><span>${esc(label || this._t(p.mac_n === 1 ? "map.side.device_one" : "map.side.device_many", { count: p.mac_n }))}</span><span>${esc(speedLabel(p.spd, this._hass))}</span></div>`;
         })
         .join("");
-      return `${back}<h5>Endpoints</h5><div class="big">${esc(n.count)} on ${esc(this._label(owner))}</div>${rows}`;
+      return `${back}<h5>${esc(this._t("map.side.endpoints"))}</h5><div class="big">${esc(this._t("map.side.count_on", { count: n.count, owner: this._label(owner) }))}</div>${rows}`;
     }
     if (n.kind === "internet") {
-      return `${back}<h5>Uplink</h5><div class="big">Internet</div><p>${esc(n.sub)}</p>`;
+      return `${back}<h5>${esc(this._t("map.side.uplink"))}</h5><div class="big">Internet</div><p>${esc(n.sub)}</p>`;
     }
     if (n.kind === "ext") {
-      return `${back}<h5>LLDP neighbour</h5><div class="big">${esc(this._label(n))}</div>
-        <div class="cards">${this._kc("System", n.descr ? clip(n.descr, 40) : "-")}${this._kc("Address", this._hidden ? "hidden" : n.host || "-")}</div>
-        <p style="margin-top:10px">Seen by Backplane over LLDP, not polled itself.</p>`;
+      return `${back}<h5>${esc(this._t("map.lldp_neighbour"))}</h5><div class="big">${esc(this._label(n))}</div>
+        <div class="cards">${this._kc(this._t("map.side.system"), n.descr ? clip(n.descr, 40) : "-")}${this._kc(this._t("map.side.address"), this._hidden ? this._t("common.hidden") : n.host || "-")}</div>
+        <p style="margin-top:10px">${esc(this._t("map.side.seen_over_lldp"))}</p>`;
     }
     const c = n.conn || {};
     const t = n.totals || {};
     const up = n.ports.filter((p) => p.k === "eth" && p.up).length;
     const all = n.ports.filter((p) => p.k === "eth").length;
     const findings = (n.health && n.health.findings) || [];
-    return `${back}<h5>${n.up ? "Device" : "Device &middot; offline"}</h5><div class="big">${esc(this._label(n))}</div>
+    const gradeLabel = n.health ? this._t(`grade.${n.health.grade}`) : "";
+    const gradeText = n.health ? (gradeLabel === `grade.${n.health.grade}` ? n.health.grade : gradeLabel) : "";
+    return `${back}<h5>${esc(this._t(n.up ? "map.side.device" : "map.side.device_offline"))}</h5><div class="big">${esc(this._label(n))}</div>
       <div class="cards">
-        ${this._kc("Model", [n.brand, n.sub].filter(Boolean).join(" ") || "-")}
-        ${this._kc("Health", n.health ? `${n.health.score} · ${n.health.grade}` : "-")}
-        ${this._kc(n.up ? "Uptime" : "Down for", n.up ? fmtUptime(n.uptime) : fmtDur(c.down_now))}
-        ${this._kc("Ports up", `${up}/${all}`)}
-        ${this._kc("Traffic in", fmtRate(t.in))}
-        ${this._kc("Traffic out", fmtRate(t.out))}
-        ${this._kc("Outages 24 h", `${num(c.outages_24h)}`)}
-        ${this._kc("Path drops 24 h", `${num(c.path_drops_24h)}`)}
+        ${this._kc(this._t("map.side.model"), [n.brand, n.sub].filter(Boolean).join(" ") || "-")}
+        ${this._kc(this._t("card.box.health"), n.health ? `${n.health.score} · ${gradeText}` : "-")}
+        ${this._kc(this._t(n.up ? "map.side.uptime" : "map.side.down_for"), n.up ? fmtUptime(n.uptime) : fmtDur(c.down_now))}
+        ${this._kc(this._t("map.side.ports_up"), `${up}/${all}`)}
+        ${this._kc(this._t("map.side.traffic_in"), fmtRate(t.in))}
+        ${this._kc(this._t("map.side.traffic_out"), fmtRate(t.out))}
+        ${this._kc(this._t("card.chip.outages_24h"), `${num(c.outages_24h)}`)}
+        ${this._kc(this._t("card.chip.path_drops_24h"), `${num(c.path_drops_24h)}`)}
       </div>
-      ${findings.length ? `<div class="sec"><h5>Health</h5>${findings.slice(0, 4).map((f) => `<div class="fd"><i style="background:${LEVEL_COLORS[f.level] || "#888"}"></i><span>${esc(f.msg)}</span></div>`).join("")}</div>` : ""}
-      <div class="sec"><p class="close" data-more="${esc(n.entity)}">Open entity &rarr;</p></div>`;
+      ${findings.length ? `<div class="sec"><h5>${esc(this._t("card.box.health"))}</h5>${findings.slice(0, 4).map((f) => `<div class="fd"><i style="background:${LEVEL_COLORS[f.level] || "#888"}"></i><span>${esc(f.msg)}</span></div>`).join("")}</div>` : ""}
+      <div class="sec"><p class="close" data-more="${esc(n.entity)}">${esc(this._t("map.side.open_entity"))} &rarr;</p></div>`;
   }
 
   _edgePanel(e) {
     const g = this._graph;
     const a = g.nodes.get(e.a);
     const b = g.nodes.get(e.b);
-    const back = `<div class="close" data-act="clear" style="float:right">close &times;</div>`;
+    const back = `<div class="close" data-act="clear" style="float:right">${esc(this._t("common.close"))} &times;</div>`;
     const title = `${esc(this._label(a))} &rlarr; ${esc(this._label(b))}`;
-    if (e.kind === "clients" || e.kind === "uplink") return `${back}<h5>Link</h5><div class="big">${title}</div><p>No port data for this link.</p>`;
+    if (e.kind === "clients" || e.kind === "uplink") return `${back}<h5>${esc(this._t("map.side.link"))}</h5><div class="big">${title}</div><p>${esc(this._t("map.side.no_port_data"))}</p>`;
     const side = (n) => {
       const end = e.ends[n.id];
       if (end) return `${end.lag ? `${end.lag} · ` : ""}${end.ports.map(shortPort).join(", ")}`;
@@ -2239,7 +2504,7 @@ class BackplaneMap extends HTMLElement {
       return other && other.remote.length ? other.remote.join(", ") : "-";
     };
     const h = this._hist[e.id] || [];
-    let spark = `<p style="margin-top:8px">collecting samples&hellip;</p>`;
+    let spark = `<p style="margin-top:8px">${esc(this._t("common.collecting_samples"))}</p>`;
     if (h.length >= 2) {
       const W = 260;
       const H = 46;
@@ -2252,18 +2517,18 @@ class BackplaneMap extends HTMLElement {
       spark = `<svg class="spk" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${line(1)}" fill="none" stroke="${IN_COLOR}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><path d="${line(2)}" fill="none" stroke="${OUT_COLOR}" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
     }
     const ownerName = e.owner ? this._label(g.nodes.get(e.owner)) : "";
-    return `${back}<h5>Link${e.down ? " &middot; down" : ""}</h5><div class="big">${title}</div>
+    return `${back}<h5>${esc(this._t(e.down ? "map.side.link_down" : "map.side.link"))}</h5><div class="big">${title}</div>
       <div class="cards">
-        ${this._kc(`${clip(this._label(a), 14)} side`, side(a))}
-        ${this._kc(`${clip(this._label(b), 14)} side`, side(b))}
-        ${this._kc("Speed", e.trunk ? `${e.count} × ${speedLabel(e.linkSpd)}${e.lag ? " · LAG" : ""}` : speedLabel(e.spd))}
-        ${this._kc("Load", e.util != null ? `${Math.round(e.util * 10) / 10} %` : "-")}
-        ${this._kc(`In at ${clip(ownerName, 10)}`, fmtRate(e.in))}
-        ${this._kc(`Out at ${clip(ownerName, 10)}`, fmtRate(e.out))}
-        ${this._kc("Errors", `${e.errors}`)}
-        ${this._kc("State", e.down ? `down${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}` : "up")}
+        ${this._kc(this._t("map.side.side_of", { name: clip(this._label(a), 14) }), side(a))}
+        ${this._kc(this._t("map.side.side_of", { name: clip(this._label(b), 14) }), side(b))}
+        ${this._kc(this._t("card.detail.speed"), e.trunk ? `${e.count} × ${speedLabel(e.linkSpd, this._hass)}${e.lag ? " · LAG" : ""}` : speedLabel(e.spd, this._hass))}
+        ${this._kc(this._t("map.side.load"), e.util != null ? `${Math.round(e.util * 10) / 10} %` : "-")}
+        ${this._kc(this._t("map.side.in_at", { name: clip(ownerName, 10) }), fmtRate(e.in))}
+        ${this._kc(this._t("map.side.out_at", { name: clip(ownerName, 10) }), fmtRate(e.out))}
+        ${this._kc(this._t("map.side.errors"), `${e.errors}`)}
+        ${this._kc(this._t("map.side.state"), e.down ? `${this._t("common.down")}${e.downFor ? ` ${fmtDur(e.downFor)}` : ""}` : this._t("common.up"))}
       </div>
-      <div class="sec"><h5>Traffic &middot; this session</h5>${spark}</div>`;
+      <div class="sec"><h5>${esc(this._t("map.side.traffic_session"))}</h5>${spark}</div>`;
   }
 
   _kc(k, v) {

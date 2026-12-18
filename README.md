@@ -490,6 +490,36 @@ cat /tmp/bp-fix.log        # after the next reboot
 
 Plain OpenWrt updated with **Attended Sysupgrade** (LuCI or `owut`) rebuilds the image with your installed packages, so `snmpd` and `lldpd` stay; the script is not needed there, but does no harm.
 
+## Translations
+
+Backplane supports translations for both the Home Assistant integration and the Lovelace cards (English, German and Catalan are included).
+
+To add a new language, you only need to add two JSON files using the 2-letter [ISO 639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) code (for example `es`, `fr`, `it`, `nl`, `pl`) — no Python or JavaScript edits are required:
+
+1. **Integration UI, options, entity names and errors** (used by Home Assistant):
+   - Copy `custom_components/backplane/translations/en.json` to `custom_components/backplane/translations/<lang>.json` and translate the values.
+   - `custom_components/backplane/strings.json` is the canonical source for the integration keys (Home Assistant's `hassfest` validator checks key and placeholder parity against it).
+2. **Switch front-panel card, visual editor and network map** (loaded automatically by `backplane-card.js` from `/backplane_static/lang/<lang>.json` based on your Home Assistant user language, falling back to English for missing keys or unsupported languages):
+   - Copy `custom_components/backplane/www/lang/en.json` to `custom_components/backplane/www/lang/<lang>.json` and translate the values.
+
+### Translation tips
+
+- **Keep JSON keys and `{placeholders}` unchanged** (such as `{name}`, `{host}`, `{via}`, `{port}`, `{count}`, `{time}`, `{used}`, `{budget}`, `{span}`). You can reorder `{placeholders}` freely within a sentence to match your language's grammar (for example `common.ago`: `"{time} ago"` → `"vor {time}"` / `"fa {time}"`).
+- **Keep standard technical acronyms as-is** (`SNMP`, `PoE`, `PSE`, `LLDP`, `VLAN`, `PVID`, `SFP`, `CRC`, `MAC`, `VPN`, `CPU`, `PNG`, `SVG`) and preserve escaped sequences such as the example regex `^(wan|lan\\d+)$` in `options.step.init.description`.
+- **Keep short labels concise:** header chips, toolbar buttons and legend entries have limited width, especially on phones.
+- **Regional variants** (such as `de-DE` or `ca-ES`) automatically resolve to the base 2-letter file (`de.json`, `ca.json`).
+- **Encoding:** UTF-8 JSON with LF line endings and no trailing commas.
+
+### Validating and submitting
+
+Run the test suite to verify JSON syntax, key parity, placeholder parity and card rendering:
+
+```
+pytest -q tests
+```
+
+Then open a Pull Request with your new `<lang>.json` file(s). Translating just one side (integration or card) is also fine if you want to start small.
+
 ## Support
 
 If Backplane is useful to you, you can support the work on [Ko-fi](https://ko-fi.com/mb26dev).
